@@ -2,18 +2,18 @@
 
 本目录是 Weber-5/SmartInsole 的仓库根目录。阅读[技术文档](技术文档.md)、目标 Issue 正文及评论、GitHub 原生前置关系。完整 Insole 工作区内，需求和设计在上两级的 docs/Smartsole-界面方案。禁止提交旧仓库备份、受试者数据和本机配置。
 
-## 当前授权与验证
+## 授权与验证
 
-本次只搭建独立测试环境。未获得新的开发授权前，不创建应用、执行开发任务、推送或修改 Issue。测试目录自带独立依赖与锁文件，保留给后续工程。不得为了得到绿灯而生成替代程序。
+本轮已获授权按 6 个 Milestones 和 31 张票逐项开发、推送 main 并更新 GitHub 进度。后续会话按当时用户授权操作。保留独立的 verification 依赖及锁文件，应用依赖安装到仓库根目录。不得为了得到绿灯而生成替代程序。
 
 - [共用技能](.cursor/skills/verify-smartsole/SKILL.md)与[功能地图](.cursor/skills/verify-smartsole/features/README.md)是验收依据。首次从仓库根目录执行 `npm.cmd --prefix verification ci`，随后执行 `npm.cmd --prefix verification run check`。该命令只检查环境和测试规则。
 - `npm.cmd --prefix verification run doctor` 只读诊断。桌面用例必须绑定已实现且支持数据隔离的真实构建，未绑定返回 `WAITING_FOR_APP`，不能判定软件验收通过。
-- 以后 #1 完成实际桌面入口时，核对测试契约和控件名称，在本地真实运行启动、重载、切页和退出验证。新功能同票更新测试、地图及实际证据。缺硬件或缺前提时说明原因并停止相关验收，不能删减断言强行通过。
+- 按 [构建与验收](README.md) 运行真实 Windows 程序，核对启动、重载、切页、设置和退出。新功能同票更新测试、地图及实际证据。缺硬件或缺前提时说明原因并停止相关验收，不能删减断言强行通过。
 
 ## 收到开发指令后按票开工
 
 1. 运行 `git status --short --branch`、`git remote get-url origin`、`npm.cmd --prefix verification run gate`。需要已登录的 GitHub CLI 与网络。默认按编号优先处理可开工的开发票。
-2. 每票前运行 `npm.cmd --prefix verification run gate -- 1` 和 `gh issue view 1 -R Weber-5/SmartInsole --comments`，将 1 换成目标编号。只有 READY 可以开始。退出码 2 表示阻塞，3 表示无法核验。两者均报告原因并停止。COMPLETE 时总结已交付范围。
+2. 每票前运行 `npm.cmd --prefix verification run gate -- 1`、`gh issue view 1 -R Weber-5/SmartInsole --comments` 和 `gh issue view 1 -R Weber-5/SmartInsole --json title,body,comments,labels,milestone,blockedBy`，将 1 换成目标编号。只有 READY 可以开始。退出码 2 表示阻塞，3 表示无法核验。两者均报告原因并停止。COMPLETE 时总结已交付范围。
 3. 保留原生依赖和人工标签。无权限、计划变化、前置状态未知均不能绕过。只读检查基于已审核的 31 张票和 44 条边。正式调整依赖后需按用户确认的范围同步测试基线。
 
 ## 实机停等

@@ -1,0 +1,134 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, shallowRef, watchEffect } from 'vue'
+import { Activity, Box, Clock, Footprints, Power, Settings as Gear, SlidersHorizontal } from '@lucide/vue'
+import { closeWindow, errorMessage, getSnapshot, type Settings, type Snapshot } from './native'
+import MonitorView from './views/MonitorView.vue'
+import DevicesView from './views/DevicesView.vue'
+import SettingsDialog from './components/SettingsDialog.vue'
+import logoLight from './assets/Smartsole-light.svg'
+import logoDark from './assets/Smartsole-dark.svg'
+
+const workspaces = {
+  monitor: { title: '实时监测', icon: Activity },
+  gait: { title: '步态分析', icon: Footprints },
+  imu: { title: 'IMU 姿态', icon: Box },
+  history: { title: '历史记录', icon: Clock },
+  devices: { title: '设备管理', icon: SlidersHorizontal },
+}
+const empty = {
+  gait: ['暂无步态数据', '分析步态周期需要连续、有效的足底压力记录。'],
+  imu: ['等待惯性数据', '连接鞋垫并完成静止校准后，才能估计足部相对姿态。'],
+  history: ['暂无实验记录', '保存的试次会按日期排列，断开设备后也可查看。'],
+} as const
+
+const current = ref<keyof typeof workspaces>('monitor')
+const page = computed(() => workspaces[current.value])
+const snapshot = shallowRef<Snapshot>()
+const preferences = ref<InstanceType<typeof SettingsDialog>>()
+const problem = ref('')
+const connection = computed(() => {
+  const sides = snapshot.value?.connectedSides
+  if (!sides?.length) return '未连接设备'
+  if (sides.length === 2) return '双脚已连接'
+  return sides[0] === 'left' ? '左脚已连接' : '右脚已连接'
+})
+
+async function load() {
+  problem.value = ''
+  try {
+    snapshot.value = await getSnapshot()
+  } catch (error) {
+    problem.value = errorMessage(error)
+  }
+}
+
+function saved(settings: Settings) {
+  if (snapshot.value) snapshot.value = { ...snapshot.value, settings, settingsUnreadable: false }
+}
+
+async function exit() {
+  try {
+    await closeWindow()
+  } catch (error) {
+    problem.value = errorMessage(error)
+  }
+}
+
+watchEffect(() => {
+  document.documentElement.dataset.appearance = snapshot.value?.settings.appearance ?? 'system'
+})
+onMounted(load)
+</script>
+
+<template>
+  <div
+    v-if="snapshot"
+    class="workbench"
+    :data-instance="snapshot.instance"
+    :data-version="snapshot.version"
+    :data-pid="snapshot.pid"
+  >
+    <aside>
+      <div class="brand">
+        <img :src="logoLight" class="brand-light" alt="Smartsole" />
+        <img :src="logoDark" class="brand-dark" alt="Smartsole" />
+      </div>
+      <nav aria-label="工作区">
+        <button
+          v-for="(item, id) in workspaces"
+          :key="id"
+          :aria-current="id === current ? 'page' : undefined"
+          @click="current = id"
+        >
+          <component :is="item.icon" aria-hidden="true" />{{ item.title }}
+        </button>
+      </nav>
+      <div class="sidebar-footer">
+        <div role="status" aria-label="设备连接状态">
+          <span class="dot" :class="{ connected: snapshot.connectedSides.length }"></span>{{ connection }}
+        </div>
+        <div class="tools">
+          <button aria-haspopup="dialog" @click="preferences?.open()">
+            <Gear aria-hidden="true" />设置
+          </button>
+          <button class="icon-button" aria-label="退出 Smartsole" title="退出 Smartsole" @click="exit">
+            <Power aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    </aside>
+    <main :aria-label="page.title">
+      <header class="page-heading">
+        <div>
+          <h1>{{ page.title }}</h1>
+          <p role="status" aria-label="采集进度">
+            {{ snapshot.trialId ? '当前试次 ' + snapshot.trialId : '尚未开始采集' }}
+          </p>
+        </div>
+        <button v-if="current === 'monitor'" class="primary" @click="current = 'devices'">
+          <SlidersHorizontal aria-hidden="true" />查看设备
+        </button>
+      </header>
+      <p v-if="snapshot.settingsUnreadable" class="warning" role="alert">
+        外观偏好无法读取，已暂时跟随系统。可在设置中重新选择并保存。
+      </p>
+      <p v-if="problem" class="warning" role="alert">{{ problem }}</p>
+      <MonitorView v-if="current === 'monitor'" :snapshot="snapshot" />
+      <DevicesView v-else-if="current === 'devices'" :snapshot="snapshot" />
+      <section v-else class="empty-state">
+        <component :is="page.icon" aria-hidden="true" />
+        <h2>{{ empty[current][0] }}</h2>
+        <p>{{ empty[current][1] }}</p>
+        <button class="secondary" @click="current = current === 'history' ? 'monitor' : 'devices'">
+          {{ current === 'history' ? '返回实时监测' : '查看设备' }}
+        </button>
+      </section>
+    </main>
+    <SettingsDialog ref="preferences" :snapshot="snapshot" @saved="saved" />
+  </div>
+  <div v-else class="empty-state startup">
+    <h1>Smartsole</h1>
+    <p role="status">{{ problem || '正在打开工作台…' }}</p>
+    <button v-if="problem" class="primary" @click="load">重试</button>
+  </div>
+</template>

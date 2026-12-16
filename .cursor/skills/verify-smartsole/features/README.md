@@ -2,11 +2,11 @@
 
 ## 当前状态
 
-只有测试环境，应用待 #1 开发。先在仓库根目录执行 `npm.cmd --prefix verification ci`、`npm.cmd --prefix verification run check` 和 `npm.cmd --prefix verification run gate`。自检证明工具和阻塞规则可用，不能代替应用或实机测试。
+先在仓库根目录执行 `npm.cmd --prefix verification ci`、`npm.cmd --prefix verification run check` 和 `npm.cmd --prefix verification run gate`。自检证明工具和阻塞规则可用，不能代替应用或实机测试。
 
-## 桌面预置用例
+## Windows 桌面用例
 
-这些用例是依据已审核界面准备的验收契约，均待实际构建复核。按 [Launch](../SKILL.md#launch) 绑定独立实例后执行。未绑定时必须返回 WAITING_FOR_APP。
+按 [Launch](../SKILL.md#launch) 绑定内嵌本地资源的独立实例后执行。未绑定时必须返回 WAITING_FOR_APP。
 
 | 功能 | 需要实现的用户路径 | 绑定后的命令 |
 | --- | --- | --- |

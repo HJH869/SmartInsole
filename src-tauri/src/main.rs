@@ -1,0 +1,174 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod settings;
+
+use std::{env, fs, io, path::PathBuf};
+
+use serde::Serialize;
+use settings::Preferences;
+use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder, webview::NewWindowResponse};
+use uuid::Uuid;
+
+struct Workbench {
+    instance: Uuid,
+    root: PathBuf,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Snapshot {
+    schema: u8,
+    instance: Uuid,
+    pid: u32,
+    version: &'static str,
+    connected_sides: Vec<String>,
+    trial_id: Option<Uuid>,
+    saving: bool,
+    settings: Preferences,
+    settings_unreadable: bool,
+}
+
+impl Workbench {
+    fn snapshot(&self) -> Snapshot {
+        let settings = Preferences::read(&self.root);
+        Snapshot {
+            schema: 1,
+            instance: self.instance,
+            pid: std::process::id(),
+            version: env!("CARGO_PKG_VERSION"),
+            connected_sides: Vec::new(),
+            trial_id: None,
+            saving: false,
+            settings_unreadable: settings.is_err(),
+            settings: settings.unwrap_or_default(),
+        }
+    }
+}
+
+#[tauri::command]
+fn get_snapshot(state: State<'_, Workbench>) -> Snapshot {
+    state.snapshot()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CommandError {
+    request_id: Uuid,
+    code: &'static str,
+    scope: &'static str,
+    message: &'static str,
+    retryable: bool,
+}
+
+#[tauri::command]
+fn save_settings(
+    state: State<'_, Workbench>,
+    request_id: Uuid,
+    settings: Preferences,
+) -> Result<Preferences, CommandError> {
+    settings.write(&state.root).map_err(|_| CommandError {
+        request_id,
+        code: "SETTINGS_WRITE_FAILED",
+        scope: "settings",
+        message: "无法保存外观。请检查本地目录权限和磁盘空间后重试。",
+        retryable: true,
+    })?;
+    Ok(settings)
+}
+
+fn local_entry(url: &tauri::Url) -> bool {
+    // The CLI enables tauri/custom-protocol directly on production builds.
+    let origin = if tauri::is_dev() {
+        "http://127.0.0.1:1420"
+    } else {
+        "http://tauri.localhost"
+    };
+    url.origin().ascii_serialization() == origin && matches!(url.path(), "/" | "/index.html")
+}
+
+fn data_root(isolated: Option<PathBuf>, hidden: bool, default: PathBuf) -> io::Result<PathBuf> {
+    match isolated {
+        Some(path) if path.is_absolute() => Ok(path),
+        None if !hidden => Ok(default),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "独立运行需要 SMARTSOLE_DATA_DIR 绝对路径",
+        )),
+    }
+}
+
+fn main() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let hidden = env::var("SMARTSOLE_VERIFY_HIDDEN").as_deref() == Ok("1");
+            let root = data_root(
+                env::var_os("SMARTSOLE_DATA_DIR").map(PathBuf::from),
+                hidden,
+                app.path().app_local_data_dir()?,
+            )?;
+            let profile = root.join("webview");
+            fs::create_dir_all(&profile)?;
+            app.manage(Workbench {
+                instance: Uuid::new_v4(),
+                root,
+            });
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title("Smartsole 4.0")
+                .inner_size(1280., 800.)
+                .min_inner_size(900., 560.)
+                .center()
+                .visible(!hidden)
+                .focused(!hidden)
+                .data_directory(profile)
+                .on_navigation(local_entry)
+                .on_new_window(|_, _| NewWindowResponse::Deny)
+                .build()?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![get_snapshot, save_settings])
+        .run(tauri::generate_context!())
+        .expect("Smartsole 启动失败，请检查 WebView2 与本地数据目录权限");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_reads_do_not_reinitialize_or_create_trials() {
+        let directory = tempfile::tempdir().unwrap();
+        let workbench = Workbench {
+            instance: Uuid::new_v4(),
+            root: directory.path().to_owned(),
+        };
+        let first = workbench.snapshot();
+        let next = workbench.snapshot();
+        assert_eq!(first.instance, next.instance);
+        assert!(first.connected_sides.is_empty() && next.trial_id.is_none() && !next.saving);
+        assert!(!first.settings_unreadable);
+        assert_eq!(directory.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn hidden_launch_never_falls_back_to_the_normal_profile() {
+        let root = env::temp_dir();
+        assert!(data_root(None, true, root.clone()).is_err());
+        assert!(data_root(Some("relative".into()), true, root.clone()).is_err());
+        let isolated = root.join("独立配置");
+        assert_eq!(
+            data_root(Some(isolated.clone()), true, root).unwrap(),
+            isolated
+        );
+    }
+
+    #[test]
+    fn block_external_navigation_and_non_entry_paths() {
+        let parse = |address| local_entry(&tauri::Url::parse(address).unwrap());
+        assert!(!parse("https://example.org/"));
+        assert!(!parse("http://tauri.localhost.example.org/"));
+        assert!(!parse("http://tauri.localhost/other.html"));
+        assert!(!parse("http://127.0.0.1:1421/"));
+        assert_eq!(parse("http://tauri.localhost/"), !tauri::is_dev());
+        assert_eq!(parse("http://127.0.0.1:1420/"), tauri::is_dev());
+    }
+}

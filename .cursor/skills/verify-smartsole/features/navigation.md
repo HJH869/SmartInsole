@@ -18,7 +18,7 @@
 
 Preconditions:
 
-- 待实际应用实现并验证。目前仅有测试环境，操作名及状态按目标契约列出。
+- Windows 内嵌构建已就绪，位于实时监测页。
 - 已按技能 Launch 绑定实际可隔离的桌面构建，未连接鞋垫，历史数据为空。
 
 - **两个设备入口。** 执行 `npm.cmd --prefix verification run desktop -- run navigation`。自动依次操作「查看设备」及侧栏「设备管理」。两条路径均应出现左右鞋垫和两个未连接状态。

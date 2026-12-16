@@ -37,6 +37,33 @@ async function atWorkspace(session, label) {
   )
   assert.equal(await page.getByRole('status', { name: '设备连接状态' }).innerText(), '未连接设备')
   await page.getByText('尚未开始采集', { exact: true }).waitFor()
+  assert.equal(Number(await page.locator('[data-instance]').getAttribute('data-pid')), session.meta.pid)
+  assert.equal(await page.locator('[data-instance]').getAttribute('data-version'), session.meta.version)
+}
+
+async function layout(run, page, name) {
+  const geometry = await page.evaluate(() =>
+    [...document.querySelectorAll('aside, main, .monitor, .insoles, .signals')].map((el) => ({
+      name: el.className || el.tagName,
+      width: el.clientWidth, height: el.clientHeight,
+      overflowX: el.scrollWidth - el.clientWidth, overflowY: el.scrollHeight - el.clientHeight,
+    })),
+  )
+  run.log('layout', { name, geometry })
+  assert(geometry.every((g) => !g.overflowX && !g.overflowY), JSON.stringify(geometry))
+}
+
+async function checkBrand(page) {
+  const brand = page.getByRole('img', { name: 'Smartsole', exact: true })
+  await brand.waitFor()
+  const src = await brand.evaluate(async (img) => {
+    await img.decode()
+    return img.currentSrc
+  })
+  const scheme = await page.locator('html').evaluate((el) => getComputedStyle(el).colorScheme)
+  assert(['light', 'dark'].includes(scheme))
+  assert(new URL(src).pathname.startsWith('/assets/Smartsole-' + scheme + '-'))
+  if ((await appearance(page)) !== 'system') assert.equal(scheme, await appearance(page))
 }
 
 async function checkIdle(run, session) {
@@ -46,6 +73,9 @@ async function checkIdle(run, session) {
   const panel = page.getByRole('region', { name: '采集状态' })
   assert.equal(await panel.getByText('未连接', { exact: true }).count(), 2)
   await panel.getByText('暂无信号', { exact: true }).waitFor()
+  assert.equal(await page.getByRole('status', { name: '保存状态' }).innerText(), '无待保存数据')
+  assert.doesNotMatch(await page.getByRole('main').innerText(), /\d+(?:\.\d+)?\s*(?:Hz|%|N|kPa|V)|采集中|已保存/)
+  await checkBrand(page)
   await page.getByText('等待连接鞋垫', { exact: true }).waitFor()
   assert.equal(await appearance(page), 'system')
   assert.deepEqual(files(run), [], 'Opening a clean profile must not create a trial')
@@ -54,11 +84,34 @@ async function checkIdle(run, session) {
 
 export async function startup(run, session) {
   await checkIdle(run, session)
-  run.log('reload', { entry: '实时监测' })
-  await session.page.reload({ waitUntil: 'domcontentloaded' })
-  await atWorkspace(session, '实时监测')
-  assert.deepEqual(files(run), [])
-  await capture(run, session.page, '02-reload')
+  const { page } = session
+  assert.match(session.meta.instance, /^[0-9a-f-]{36}$/)
+  // Only the isolated WebView goes offline. Leave the host and other apps alone.
+  await page.context().setOffline(true)
+  try {
+    run.log('reload', { entry: '实时监测', offline: true })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await atWorkspace(session, '实时监测')
+    await checkBrand(page)
+    const resources = await page.evaluate(() => ({
+      online: navigator.onLine,
+      origins: [...new Set(performance.getEntriesByType('resource').map((r) => new URL(r.name).origin))],
+    }))
+    run.log('resources', resources)
+    assert.equal(resources.online, false)
+    assert(resources.origins.every((origin) => ['http://tauri.localhost', 'http://ipc.localhost'].includes(origin)))
+    assert.deepEqual(files(run), [])
+    await capture(run, page, '02-reload')
+  } finally {
+    await page.context().setOffline(false)
+  }
+  const original = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  for (const [width, height] of [[900, 560], [1440, 600], [1586, 992], [original.width, original.height]]) {
+    await page.setViewportSize({ width, height })
+    const name = '03-layout-' + width + 'x' + height
+    await capture(run, page, name)
+    await layout(run, page, name)
+  }
 }
 
 export async function navigation(run, session) {
@@ -119,6 +172,7 @@ export async function settings(run, session) {
     } else await click(run, page, close)
     await dialog(page).waitFor({ state: 'hidden' })
     assert.equal(await appearance(page), 'system')
+    assert(await control(page, '设置').evaluate((el) => document.activeElement === el))
     assert.deepEqual(files(run), [])
     await capture(run, page, '2' + (index + 1) + '-cancel')
   }
@@ -132,6 +186,7 @@ export async function settings(run, session) {
     await click(run, page, '保存')
     await dialog(page).waitFor({ state: 'hidden' })
     assert.equal(await appearance(page), value)
+    await checkBrand(page)
     assert.deepEqual(get(preferences), { appearance: value })
     assert.deepEqual(files(run), ['preferences.json'])
     put(join(run.dir, 'saved-' + value + '.json'), get(preferences))

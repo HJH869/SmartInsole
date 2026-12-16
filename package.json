@@ -1,0 +1,28 @@
+{
+  "name": "smartsole",
+  "version": "4.0.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.12.0" },
+  "scripts": {
+    "dev": "tauri dev",
+    "dev:web": "vite",
+    "check": "vue-tsc --noEmit",
+    "build": "npm run check && vite build",
+    "desktop:build": "tauri build --no-bundle --ci",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@lucide/vue": "1.92.0",
+    "@tauri-apps/api": "2.13.0",
+    "vue": "3.5.47",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
+    "@vitejs/plugin-vue": "6.1.1",
+    "typescript": "6.0.3",
+    "vite": "8.4.4",
+    "vue-tsc": "3.4.2"
+  }
+}

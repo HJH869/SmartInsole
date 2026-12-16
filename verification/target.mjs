@@ -12,7 +12,7 @@ export const executable = process.env.SMARTSOLE_VERIFY_EXE || ''
 export function checkedBuild(env = process.env) {
   const target = env.SMARTSOLE_VERIFY_EXE
   if (!target || !existsSync(target)) {
-    const error = new Error('WAITING_FOR_APP · 请先完成 #1 并指定实际验收程序 SMARTSOLE_VERIFY_EXE。没有启动软件，也没有通过桌面验收。')
+    const error = new Error('WAITING_FOR_APP · 请先指定实际验收程序 SMARTSOLE_VERIFY_EXE。没有启动软件，也没有通过桌面验收。')
     error.code = 'WAITING_FOR_APP'
     throw error
   }

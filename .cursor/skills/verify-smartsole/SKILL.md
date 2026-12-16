@@ -7,7 +7,7 @@ description: 检查 Smartsole 的测试环境、GitHub 原生前置依赖和人�
 
 从 SmartInsole 仓库根目录运行。先读 [工作约定](../../../AGENTS.md) 和[测试地图](features/README.md)。本技能只负责验证，不构建、生成或修补应用。
 
-**当前基线**　仓库处于应用开发前。可执行环境检查、离线规则测试和只读 GitHub 检查。真实桌面验收需等待 #1 提供可运行目标。不得把环境通过、模拟输入、旧版程序或早期实验截图算作新应用通过。
+**当前基线**　使用开发者已构建的 Windows 桌面目标。不得把环境通过、模拟输入、旧版程序或早期实验截图算作新应用通过。
 
 ## Launch
 
@@ -15,16 +15,16 @@ description: 检查 Smartsole 的测试环境、GitHub 原生前置依赖和人�
 2. 执行 `npm.cmd --prefix verification run check`。要求退出码 0，报告中 `scope` 为 `verification-environment`，`appVerified` 和 `hardwareVerified` 均为 false。这一步不访问蓝牙、不启动应用、不写 GitHub。
 3. 执行 `npm.cmd --prefix verification run gate` 查询可开工票，明确核验一张票可执行 `npm.cmd --prefix verification run gate -- 1`。网络、认证、依赖或人工证据不可靠时停止。
 4. 仅在开发者交付真实桌面目标后绑定。先核实该版本支持 `SMARTSOLE_DATA_DIR` 独立目录、`SMARTSOLE_VERIFY_HIDDEN` 后台运行、独立 WebView2 用户配置和无设备启动。只有证据确凿时才设置隔离确认。以下命令用交互输入选择仓库内已经构建的程序，不自动搜索或编译。
-   
+
    ```powershell
    $env:SMARTSOLE_VERIFY_EXE = (Resolve-Path -LiteralPath (Read-Host '实际桌面 exe 的路径')).ProviderPath
    $env:SMARTSOLE_VERIFY_VERSION = Read-Host '该构建实际版本'
    $env:SMARTSOLE_VERIFY_ISOLATED = '1'
    npm.cmd --prefix verification run desktop -- run startup
    ```
-   
+
    若应用还没有独立数据目录，不设置上述变量，不启动测试。目标路径或文件缺失时，命令以 2 和 `WAITING_FOR_APP` 结束。其他前提不满足也不得记为成功。完成验收后释放上述三个会话环境变量。
-5. 目标应从空目录直接进入可用的工作区，无需数据库种子或登录。入口为内嵌应用的本地来源。未来实际入口、可访问名称、身份标识和磁盘结构落地后，在对应 Issue 中据实核对 [驱动](../../../verification/desktop.mjs) 和 [用例](../../../verification/journeys.mjs)，不能为绕过检查写假页面。每个功能测试只覆盖其已具备的前提。
+5. 目标应从空目录直接进入可用的工作区，无需数据库种子或登录。入口为内嵌应用的本地来源。按 [构建与验收](../../../README.md) 选择已生成的程序，逐票核对 [驱动](../../../verification/desktop.mjs) 和 [用例](../../../verification/journeys.mjs)。每个功能测试只覆盖其已具备的前提。
 
 ## Doctor
 
@@ -34,9 +34,9 @@ description: 检查 Smartsole 的测试环境、GitHub 原生前置依赖和人�
 
 ## Drive
 
-- 查看 [三条预置桌面验收路径](features/README.md)。目标就绪后按实际支持范围逐项运行。完整桌面命令为 `npm.cmd --prefix verification run desktop -- run all`。未实现的路径记录为待验证，不得删掉断言或用另一入口的结果代替。
+- 查看 [桌面验收路径](features/README.md)。目标就绪后按实际支持范围逐项运行。完整桌面命令为 `npm.cmd --prefix verification run desktop -- run all`。未实现的路径记录为待验证，不得删掉断言或用另一入口的结果代替。
 - 使用应用真实的控件名称、键盘和操作路径，优先选角色和可访问名称。不得直接改 Vue 状态、调用内部写命令或注入假读数代替用户操作。未来实现变化时校准测试选择器，保留验收语义。
-- 目前仅有桌面验收工具和预置契约，正式验收前需在应用上重新实跑。蓝牙、鞋垫加载与动捕都需要用户参与。到达 #4、#19、#22、#31 必须按 [工作约定](../../../AGENTS.md) 停等。
+- 无设备桌面回归不包含鞋垫实测。蓝牙、鞋垫加载与动捕都需要用户参与。到达 #4、#19、#22、#31 必须按 [工作约定](../../../AGENTS.md) 停等。
 
 ## Evidence
 
