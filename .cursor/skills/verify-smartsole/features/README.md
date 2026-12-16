@@ -1,0 +1,19 @@
+# Smartsole 测试地图
+
+## 当前状态
+
+只有测试环境，应用待 #1 开发。先在仓库根目录执行 `npm.cmd --prefix verification ci`、`npm.cmd --prefix verification run check` 和 `npm.cmd --prefix verification run gate`。自检证明工具和阻塞规则可用，不能代替应用或实机测试。
+
+## 桌面预置用例
+
+这些用例是依据已审核界面准备的验收契约，均待实际构建复核。按 [Launch](../SKILL.md#launch) 绑定独立实例后执行。未绑定时必须返回 WAITING_FOR_APP。
+
+| 功能 | 需要实现的用户路径 | 绑定后的命令 |
+| --- | --- | --- |
+| [startup](startup.md) | 空目录、无设备、重载与退出 | `npm.cmd --prefix verification run desktop -- run startup` |
+| [navigation](navigation.md) | 五个工作区、设备管理两个入口、键盘 | `npm.cmd --prefix verification run desktop -- run navigation` |
+| [settings](settings.md) | 外观设置、取消、保存及重启回读 | `npm.cmd --prefix verification run desktop -- run settings` |
+
+## 维护和取证
+
+每个入口分别记录动作和结果。后续开发按真实控件、实际结构和版本校对脚本，补齐本次新增功能。尚未实现的入口列为待验证，不能提前报通过。证据按运行编号保存在 `artifacts/verification/`。首次真实启动须核对隔离、进程、版本、目录、原生返回的实例标识和证据留存。

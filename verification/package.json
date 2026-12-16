@@ -1,0 +1,19 @@
+{
+  "name": "smartsole-verification",
+  "private": true,
+  "description": "Independent checks for Smartsole. No app build or device driver.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "doctor": "node doctor.mjs",
+    "test": "node --test gate.test.mjs verification.test.mjs",
+    "check": "node check.mjs",
+    "gate": "node gate.mjs",
+    "desktop": "node verify.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.62.1"
+  }
+}
