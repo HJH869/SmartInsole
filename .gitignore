@@ -1,5 +1,6 @@
 /verification/node_modules/
 /artifacts/verification/
+/artifacts/windows/
 /node_modules/
 /dist/
 /src-tauri/target/
@@ -10,3 +11,5 @@
 /.vscode/
 /.idea/
 /diagnostics/
+T04-*.jsonl
+T04-*.partial

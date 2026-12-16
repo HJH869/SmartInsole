@@ -6,6 +6,9 @@ fn main() {
         "serial_action",
         "subscribe_serial",
         "ack_serial",
+        "ble_action",
+        "subscribe_ble",
+        "ack_ble",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("无法构建 Smartsole 的桌面清单");

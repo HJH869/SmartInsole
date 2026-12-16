@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { sides, type Snapshot } from '../native'
-defineProps<{ snapshot: Snapshot; detailed?: boolean; diagnosing?: boolean }>()
+import type { Link, Side } from '../ble'
+const props = defineProps<{ snapshot: Snapshot; detailed?: boolean; diagnosing?: boolean; links?: Link[] }>()
+function diagnostic(side: Side) {
+  const link = props.links?.find((item) => item.side === side)
+  if (link) return link.device.id.slice(0, 8) + (link.recording ? ' · 留样中' : ' · 待核验')
+  return props.diagnosing ? '未核验' : '未连接'
+}
 </script>
 
 <template>
@@ -12,7 +18,7 @@ defineProps<{ snapshot: Snapshot; detailed?: boolean; diagnosing?: boolean }>()
     <span v-if="snapshot.connectedSides.includes(side.id)" class="inline">
       <span class="dot connected"></span>已连接
     </span>
-    <span v-else class="inline muted"><span class="dot"></span>{{ diagnosing ? '未分配' : '未连接' }}</span>
+    <span v-else class="inline muted"><span class="dot"></span>{{ diagnostic(side.id) }}</span>
   </div>
 </template>
 

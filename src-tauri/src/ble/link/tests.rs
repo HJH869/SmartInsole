@@ -1,0 +1,235 @@
+//! Offline lifecycle and byte-boundary tests only. No WinRT device is created.
+use super::*;
+use crate::ble::{
+    OnClose,
+    types::{Link, Mode, Side},
+};
+use serde_json::Value;
+
+fn observer(hub: &Hub) -> (Uuid, Worker) {
+    let epoch = Uuid::new_v4();
+    let (control, mut worker) = Worker::new(epoch);
+    let device = Device {
+        id: Uuid::new_v4(),
+        name: "private name".into(),
+        address: Address {
+            value: 0,
+            random: None,
+        },
+        suffix: "0000".into(),
+        rssi: 0,
+        hint: false,
+    };
+    let feature = Feature {
+        id: Uuid::new_v4(),
+        service: Uuid::new_v4(),
+        characteristic: Uuid::new_v4(),
+        handle: 1,
+        mode: Mode::Notify,
+    };
+    let mut link = Link::new(device, epoch);
+    link.phase = Phase::Subscribed;
+    let id = Uuid::new_v4();
+    link.subscription = Some(id);
+    link.selected = Some(feature.id);
+    worker.stream = Some(Stream::new(id, feature));
+    hub.change(|core| {
+        core.controls.insert(epoch, control);
+        core.view.links.push(link);
+        Ok(())
+    })
+    .unwrap();
+    (id, worker)
+}
+
+fn start(subscription: Uuid, side: Side) -> Operation {
+    Operation::Start {
+        subscription,
+        side,
+        hardware: String::new(),
+        firmware: String::new(),
+    }
+}
+
+#[tokio::test]
+async fn no_notification_empty_and_stale_data_cannot_start_sampling() {
+    let folder = tempfile::tempdir().unwrap();
+    let hub = Hub::new(folder.path().join("diagnostics"), Uuid::new_v4());
+    let (id, mut worker) = observer(&hub);
+    hub.assign(worker.epoch, Some(Side::Right)).unwrap();
+    worker
+        .receive(id, Arrival::now(), Ok(vec![]))
+        .await
+        .unwrap();
+    worker
+        .receive(Uuid::new_v4(), Arrival::now(), Ok(vec![1]))
+        .await
+        .unwrap();
+    assert_eq!(
+        worker
+            .diagnostic(&hub, start(id, Side::Right), Arrival::now())
+            .await,
+        Err(Fault::NoNotifications)
+    );
+    worker
+        .receive(id, Arrival::now(), Ok(vec![1]))
+        .await
+        .unwrap();
+    let mut future = Arrival::now();
+    future.at += Duration::from_secs(6);
+    assert_eq!(
+        worker
+            .diagnostic(&hub, start(id, Side::Right), future)
+            .await,
+        Err(Fault::NoNotifications)
+    );
+    assert!(!hub.directory.exists());
+}
+
+#[tokio::test]
+async fn cancel_discard_late_callbacks_and_restart_in_new_epoch() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::new(dir.path().into(), Uuid::new_v4());
+    let (id, mut worker) = observer(&hub);
+    worker
+        .receive(id, Arrival::now(), Ok(b"fragment".to_vec()))
+        .await
+        .unwrap();
+    assert_eq!(worker.current(id).unwrap().sequence, 1);
+    assert_eq!(worker.detach(Uuid::new_v4()), Err(Fault::Stale));
+    worker.detach(id).unwrap();
+    worker
+        .receive(id, Arrival::now(), Ok(vec![255]))
+        .await
+        .unwrap();
+    assert!(worker.stream.is_none());
+    let epoch = worker.epoch;
+    hub.finish(epoch, None);
+    drop(worker);
+    let (next, mut new_reader) = observer(&hub);
+    assert_ne!(next, id);
+    assert_ne!(new_reader.epoch, epoch);
+    new_reader
+        .receive(id, Arrival::now(), Err(Fault::InvalidData))
+        .await
+        .unwrap();
+    new_reader
+        .receive(next, Arrival::now(), Ok(vec![0]))
+        .await
+        .unwrap();
+    assert_eq!(new_reader.current(next).unwrap().sequence, 1);
+    assert_eq!(hub.update(epoch, |_| ()), Err(Fault::Stale));
+    assert_eq!(
+        new_reader
+            .receive(next, Arrival::now(), Err(Fault::InvalidData))
+            .await,
+        Err(Fault::InvalidData)
+    );
+}
+
+#[tokio::test]
+async fn two_sources_own_their_samples_and_disconnect_independently() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::new(dir.path().into(), Uuid::new_v4());
+    let (a, mut left) = observer(&hub);
+    let (b, mut right) = observer(&hub);
+    hub.assign(left.epoch, Some(Side::Left)).unwrap();
+    assert_eq!(
+        hub.assign(right.epoch, Some(Side::Left)),
+        Err(Fault::Conflict)
+    );
+    hub.assign(right.epoch, Some(Side::Right)).unwrap();
+    for (id, worker, side) in [(a, &mut left, Side::Left), (b, &mut right, Side::Right)] {
+        worker
+            .receive(id, Arrival::now(), Ok(vec![1]))
+            .await
+            .unwrap();
+        worker
+            .diagnostic(&hub, start(id, side), Arrival::now())
+            .await
+            .unwrap();
+        worker
+            .diagnostic(
+                &hub,
+                Operation::Preview {
+                    subscription: id,
+                    visible: false,
+                },
+                Arrival::now(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(worker.detach(id), Err(Fault::Busy));
+        assert_eq!(
+            worker
+                .diagnostic(&hub, start(id, side), Arrival::now())
+                .await,
+            Err(Fault::Busy)
+        );
+    }
+    assert!(matches!(hub.request_close(), OnClose::Wait));
+    assert_eq!(hub.change(|c| c.disconnect(None)), Err(Fault::Busy));
+    left.receive(a, Arrival::now(), Ok(vec![0, 255, 13]))
+        .await
+        .unwrap();
+    right
+        .receive(b, Arrival::now(), Ok(vec![7, 8]))
+        .await
+        .unwrap();
+    left.receive(a, Arrival::now(), Ok(vec![10])).await.unwrap();
+    left.finish_sample(&hub, Arrival::now(), Some(Fault::Disconnected))
+        .await
+        .unwrap();
+    hub.finish(left.epoch, Some(Fault::Disconnected));
+    assert!(matches!(hub.request_close(), OnClose::Wait));
+    right.receive(b, Arrival::now(), Ok(vec![9])).await.unwrap();
+    let id = right.capture.as_ref().unwrap().status().id;
+    right
+        .diagnostic(&hub, Operation::Stop { sample_id: id }, Arrival::now())
+        .await
+        .unwrap();
+    assert_eq!(
+        right
+            .diagnostic(&hub, Operation::Stop { sample_id: id }, Arrival::now())
+            .await,
+        Err(Fault::Stale)
+    );
+    let view = hub.feed.latest.borrow().clone();
+    assert_eq!(view.recent.len(), 2);
+    assert!(!view.close_blocked);
+    for item in view.recent {
+        assert!(item.verified && !item.complete);
+        assert_eq!(item.notifications, "2");
+        let contents = std::fs::read_to_string(dir.path().join(item.file)).unwrap();
+        assert!(!contents.contains("private name"));
+        let rows: Vec<Value> = contents
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows[0]["connectionEpoch"], item.epoch.to_string());
+        assert_eq!(rows[2]["subscriptionSeq"], "2");
+        if item.side == Side::Left {
+            assert_eq!(rows[2]["hex"], "00FF0D");
+            assert_eq!(rows[3]["hex"], "0A");
+            assert_eq!(item.detail, Fault::Disconnected.message());
+        } else {
+            assert_eq!(rows[2]["hex"], "0708");
+            assert_eq!(rows[3]["hex"], "09");
+        }
+    }
+    assert!(matches!(hub.request_close(), OnClose::Drain));
+    hub.finish(right.epoch, None);
+    assert!(matches!(hub.request_close(), OnClose::Now));
+}
+
+#[test]
+fn full_queue_signals_a_gap_even_when_no_slot_remains() {
+    let (tx, worker) = Worker::new(Uuid::new_v4());
+    let id = Uuid::new_v4();
+    for _ in 0..=QUEUE_SIZE {
+        tx.notify(id, Arrival::now(), Ok(vec![0]));
+    }
+    assert_eq!(worker.reason(), Err(Fault::Overflow));
+    tx.cancel();
+    assert_eq!(worker.reason(), Err(Fault::Overflow));
+}

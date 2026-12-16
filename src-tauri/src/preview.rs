@@ -9,7 +9,7 @@ use serde::Serialize;
 const HISTORY: usize = 24;
 const DISPLAY_BYTES: usize = 256;
 const NOTICE_LIMIT: usize = 96;
-const SILENCE: Duration = Duration::from_secs(5);
+pub const SILENCE: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -154,7 +154,15 @@ impl Observer {
         }
         self.last_rx = now;
         let kind = self.notices.observe(bytes);
-        if matches!(kind, Kind::Unverified | Kind::Mixed) {
+        self.record(bytes, now, wall, kind);
+    }
+
+    pub fn notification(&mut self, bytes: &[u8], now: Instant, wall: SystemTime) {
+        self.record(bytes, now, wall, Kind::Unverified);
+    }
+
+    fn record(&mut self, bytes: &[u8], now: Instant, wall: SystemTime, kind: Kind) {
+        if !bytes.is_empty() && matches!(kind, Kind::Unverified | Kind::Mixed) {
             self.last_payload = Some(now);
         }
         let unix_ms = wall
@@ -181,16 +189,19 @@ impl Observer {
         });
     }
 
-    pub fn snapshot(&self, now: Instant) -> Preview {
-        let signal = match self.last_payload {
+    pub fn signal(&self, now: Instant) -> Signal {
+        match self.last_payload {
             Some(t) if now.duration_since(t) >= SILENCE => Signal::Interrupted,
             Some(_) => Signal::Unverified,
             None if now.duration_since(self.start) >= SILENCE => Signal::NoPayload,
             None => Signal::Waiting,
-        };
+        }
+    }
+
+    pub fn snapshot(&self, now: Instant) -> Preview {
         Preview {
             visible: self.visible,
-            signal,
+            signal: self.signal(now),
             blocks: self.blocks.clone(),
             total_blocks: self.total_blocks.to_string(),
             total_bytes: self.total_bytes.to_string(),

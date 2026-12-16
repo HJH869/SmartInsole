@@ -15,7 +15,13 @@ const files = (run) =>
 async function capture(run, page, name) {
   const path = join(run.dir, name)
   await page.screenshot({ path: path + '.png', scale: 'css', animations: 'disabled' })
-  writeFileSync(path + '.aria.yml', (await page.locator('body').ariaSnapshot()) + '\n')
+  let tree = await page.locator('body').ariaSnapshot()
+  // Discovery never selects a target. Keep neighbouring broadcast names out
+  // of accessibility evidence, including failure captures.
+  if (tree.includes('选择蓝牙设备')) {
+    tree = tree.replace(/^(\s*- option ).*dBm.*$/gm, '$1"已隐藏附近设备标识"')
+  }
+  writeFileSync(path + '.aria.yml', tree + '\n')
   run.log('observed', { evidence: name, appearance: await appearance(page), dataFiles: files(run) })
 }
 
@@ -289,5 +295,63 @@ export async function serial(run, session) {
   assert.deepEqual(files(run), [], 'Configuring serial diagnostics cannot create a trial')
 }
 
-export const journeys = { startup, navigation, serial, settings }
+export async function bluetooth(run, session) {
+  const { page } = session
+  await atWorkspace(session, '实时监测')
+  await click(run, page, '设备管理')
+  await click(run, page, '蓝牙')
+  await atWorkspace(session, '设备管理')
+  const status = page.getByRole('status', { name: '扫描状态' })
+  const selection = page.getByRole('combobox', { name: '选择蓝牙设备' })
+  await status.filter({ hasText: '等待扫描' }).waitFor()
+  assert.equal(await control(page, '蓝牙').getAttribute('aria-pressed'), 'true')
+  assert(await control(page, '连接设备').isDisabled())
+  assert(await selection.isDisabled())
+  await page.getByText(join(run.data, 'diagnostics'), { exact: true }).waitFor()
+  await capture(run, page, '40-ble-ready')
+  const help = page.getByText('如何核对原始通知与六点留样', { exact: true })
+  await help.click()
+  await page.getByText(/通知或指示特征/).waitFor()
+  await capture(run, page, '41-ble-guide')
+  await help.click()
+  const scan = async () => {
+    await click(run, page, '扫描设备')
+    await status.filter({ hasText: /正在扫描|扫描失败/ }).waitFor({ timeout: 10000 })
+    if ((await status.innerText()).includes('扫描失败'))
+      throw Error('Cannot verify scanning on this adapter: ' + (await page.getByRole('alert').first().innerText()))
+  }
+  await scan()
+  await capture(run, page, '42-ble-scanning')
+  await click(run, page, '取消扫描')
+  await status.filter({ hasText: '已取消扫描' }).waitFor()
+  await capture(run, page, '43-ble-cancelled')
+  await scan()
+  run.log('reload', { entry: '蓝牙扫描' })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await status.filter({ hasText: '正在扫描' }).waitFor()
+  await atWorkspace(session, '设备管理')
+  await status.filter({ hasText: '扫描完成' }).waitFor({ timeout: 18000 })
+  const count = await selection.locator('option:not([disabled])').count()
+  assert((await status.innerText()).includes('发现 ' + count + ' 个设备'))
+  assert.equal(await selection.inputValue(), '')
+  assert.equal(await selection.isEnabled(), count > 0)
+  assert(await control(page, '连接设备').isDisabled())
+  assert.equal(await control(page, '开始本地留样').count(), 0)
+  if (!count) await page.getByText(/未发现设备。请检查鞋垫/).waitFor()
+  assert.deepEqual(files(run), [], 'Scanning must not create sample data')
+  run.log('ble-scan', { count, connected: false, sampling: false })
+  await capture(run, page, '44-ble-complete')
+  await page.setViewportSize({ width: 900, height: 560 })
+  await capture(run, page, '45-ble-compact')
+  assert(await page.getByRole('main').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await scan()
+  await shutdown(run, session, { viaUI: true })
+  const restart = await launch(run)
+  assert.notEqual(restart.meta.instance, session.meta.instance)
+  await atWorkspace(restart, '实时监测')
+  assert.deepEqual(files(run), [])
+  return restart
+}
+
+export const journeys = { startup, navigation, serial, bluetooth, settings }
 export { capture }

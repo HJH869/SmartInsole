@@ -1,21 +1,31 @@
 <script setup lang="ts">
 import SideStatus from '../components/SideStatus.vue'
 import SerialPanel from '../components/SerialPanel.vue'
+import BlePanel from '../components/BlePanel.vue'
 import type { Snapshot } from '../native'
 import type { SerialStatus } from '../serial'
+import type { Overview, Transport } from '../ble'
 import insole from '../assets/wear.png'
-defineProps<{ snapshot: Snapshot; serial: SerialStatus | null | undefined }>()
+defineProps<{
+  snapshot: Snapshot
+  serial: SerialStatus | null | undefined
+  ble: Overview | undefined
+  transport: Transport
+  diagnosing: boolean
+}>()
 </script>
 
 <template>
-  <div class="device-overview">
+  <div class="device-overview" :class="{ compact: transport === 'ble' && ble?.links.length }">
     <img :src="insole" alt="Smartsole 鞋垫与传感器模块试装示意" />
     <section aria-labelledby="device-title">
       <h2 id="device-title">鞋垫设备</h2>
-      <SideStatus :snapshot="snapshot" :diagnosing="serial?.phase === 'connected'" detailed />
+      <SideStatus :snapshot="snapshot" :diagnosing="diagnosing" :links="ble?.links ?? []" detailed />
     </section>
   </div>
-  <SerialPanel :status="serial" />
+  <SerialPanel v-if="transport === 'serial'" :status="serial" />
+  <BlePanel v-else-if="ble" :overview="ble" />
+  <p v-else role="status">正在读取蓝牙状态…</p>
 </template>
 
 <style scoped>
@@ -30,4 +40,7 @@ defineProps<{ snapshot: Snapshot; serial: SerialStatus | null | undefined }>()
 img { width: 100%; height: clamp(135px, 24vh, 250px); object-fit: contain; border-radius: 16px; background: #f1f4f7; }
 .device-overview section { border-left: 1px solid var(--line); padding-left: var(--gap); }
 h2 { margin-bottom: 12px; }
+.compact { padding-block: 10px; }
+.compact img { height: 132px; }
+.compact h2 { font-size: 1rem; margin-bottom: 0; }
 </style>

@@ -46,6 +46,13 @@ h3 { font-size: 1.05rem; }
 .lucide { width: 1.24em; height: 1.24em; stroke-width: 1.85; flex-shrink: 0; }
 .dot { background: #949fab; display: inline-block; width: .65em; height: .65em; border-radius: 50%; }
 .dot.connected { background: #159947; }
+.dot.diagnosing { background: var(--accent); }
+.segments { background: var(--soft); display: inline-flex; padding: 3px; border-radius: 11px; }
+.segments button { min-width: 5.5rem; color: var(--muted); min-height: 2.1rem; }
+.segments button[aria-pressed=true] { background: var(--paper); color: var(--ink); box-shadow: 0 1px 4px #13192122; }
+.return-to-ble { font-size: .95rem; background: var(--tint); border-radius: 10px; padding: 4px 10px; margin-top: 8px; }
+summary { cursor: pointer; color: var(--accent); width: fit-content; }
+summary:hover { text-decoration: underline; }
 .side-badge {
   display: grid;
   place-items: center;

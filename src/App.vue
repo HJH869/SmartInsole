@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef, watchEffect } from 'vue'
+import { computed, onMounted, ref, shallowRef, watch, watchEffect } from 'vue'
 import { Activity, Box, Clock, Footprints, Power, Settings as Gear, SlidersHorizontal } from '@lucide/vue'
 import { closeWindow, errorMessage, getSnapshot, type Settings, type Snapshot } from './native'
 import { useSerial } from './serial'
+import { active, scanning, useBle, type Transport } from './ble'
 import MonitorView from './views/MonitorView.vue'
 import DevicesView from './views/DevicesView.vue'
 import SettingsDialog from './components/SettingsDialog.vue'
@@ -28,9 +29,23 @@ const snapshot = shallowRef<Snapshot>()
 const preferences = ref<InstanceType<typeof SettingsDialog>>()
 const problem = ref('')
 const { state: serial, problem: serialError } = useSerial()
-const diagnosing = computed(() => serial.value?.phase === 'connected')
+const { state: ble, problem: bleError, subscribe: refreshBle } = useBle()
+const transport = ref<Transport>('serial')
+const openLinks = computed(() => ble.value?.links.filter(active) ?? [])
+const sampling = computed(() => openLinks.value.some((s) => s.recording || s.saving))
+const diagnosing = computed(() => serial.value?.phase === 'connected' || openLinks.value.length > 0)
+function showBluetooth() {
+  transport.value = 'ble'
+  current.value = 'devices'
+}
+watch(() => ble.value?.closeBlocked, (blocked) => { if (blocked) showBluetooth() })
+watch(ble, () => {
+  if (openLinks.value.length || scanning(ble.value)) showBluetooth()
+}, { once: true })
 const connection = computed(() => {
-  if (serialError.value) return '串口状态未知'
+  if (serialError.value || bleError.value) return '设备状态未知'
+  if (sampling.value) return '蓝牙留样中'
+  if (openLinks.value.length) return '蓝牙诊断 · ' + openLinks.value.length + ' 路'
   if (serial.value?.phase === 'connected') return '串口已打开'
   if (serial.value?.phase === 'closing') return '正在断开串口'
   if (serial.value?.phase === 'opening') return '正在连接串口'
@@ -92,7 +107,7 @@ onMounted(load)
       </nav>
       <div class="sidebar-footer">
         <div role="status" aria-label="设备连接状态">
-          <span class="dot" :class="{ connected: snapshot.connectedSides.length }"></span>{{ connection }}
+          <span class="dot" :class="{ connected: snapshot.connectedSides.length, diagnosing }"></span>{{ connection }}
         </div>
         <div class="tools">
           <button aria-haspopup="dialog" @click="preferences?.open()">
@@ -115,14 +130,29 @@ onMounted(load)
         <button v-if="current === 'monitor'" class="primary" @click="current = 'devices'">
           <SlidersHorizontal aria-hidden="true" />查看设备
         </button>
+        <div v-if="current === 'devices'" role="group" aria-label="连接方式" class="segments">
+          <button :aria-pressed="transport === 'serial'" @click="transport = 'serial'">串口</button>
+          <button :aria-pressed="transport === 'ble'" @click="transport = 'ble'">蓝牙</button>
+        </div>
       </header>
       <p v-if="snapshot.settingsUnreadable" class="warning" role="alert">
         外观偏好无法读取，已暂时跟随系统。可在设置中重新选择并保存。
       </p>
       <p v-if="problem" class="warning" role="alert">{{ problem }}</p>
       <p v-if="serialError" class="warning" role="alert">{{ serialError }}</p>
+      <div v-if="bleError" class="row warning" role="alert">
+        {{ bleError }}<button class="link" @click="refreshBle">重新读取蓝牙状态</button>
+      </div>
+      <div v-if="ble?.closeBlocked" class="warning" role="alert">
+        正在留样或校验文件，请先停止并保存，待结果出现后再退出。
+      </div>
+      <div v-if="sampling && (current !== 'devices' || transport !== 'ble')" class="row return-to-ble">
+        <span>蓝牙诊断留样中 · 未创建正式试次</span>
+        <button class="link" @click="showBluetooth">返回留样</button>
+      </div>
       <MonitorView v-if="current === 'monitor'" :snapshot="snapshot" :diagnosing="diagnosing" />
-      <DevicesView v-else-if="current === 'devices'" :snapshot="snapshot" :serial="serial" />
+      <DevicesView v-else-if="current === 'devices'" :snapshot="snapshot" :serial="serial"
+        :transport="transport" :ble="ble" :diagnosing="diagnosing" />
       <section v-else class="empty-state">
         <component :is="page.icon" aria-hidden="true" />
         <h2>{{ empty[current][0] }}</h2>

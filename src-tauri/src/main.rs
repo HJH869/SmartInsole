@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ble;
 mod feed;
 mod preview;
 mod serial;
@@ -103,10 +104,24 @@ fn data_root(isolated: Option<PathBuf>, hidden: bool, default: PathBuf) -> io::R
 fn main() {
     tauri::Builder::default()
         .manage(Arc::new(serial::Service::new()))
-        .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) {
-                window.state::<Arc<serial::Service>>().shutdown();
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                let hub = window.state::<Arc<ble::Hub>>().inner().clone();
+                match hub.request_close() {
+                    ble::OnClose::Now => (),
+                    ble::OnClose::Wait => api.prevent_close(),
+                    ble::OnClose::Drain => {
+                        api.prevent_close();
+                        let window = window.clone();
+                        tauri::async_runtime::spawn(async move {
+                            hub.drained().await;
+                            let _ = window.close();
+                        });
+                    }
+                }
             }
+            tauri::WindowEvent::Destroyed => window.state::<Arc<serial::Service>>().shutdown(),
+            _ => (),
         })
         .setup(|app| {
             let hidden = env::var("SMARTSOLE_VERIFY_HIDDEN").as_deref() == Ok("1");
@@ -117,10 +132,9 @@ fn main() {
             )?;
             let profile = root.join("webview");
             fs::create_dir_all(&profile)?;
-            app.manage(Workbench {
-                instance: Uuid::new_v4(),
-                root,
-            });
+            let instance = Uuid::new_v4();
+            app.manage(Arc::new(ble::Hub::new(root.join("diagnostics"), instance)));
+            app.manage(Workbench { instance, root });
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Smartsole 4.0")
                 .inner_size(1280., 800.)
@@ -140,7 +154,10 @@ fn main() {
             serial::list_serial_ports,
             serial::serial_action,
             serial::subscribe_serial,
-            serial::ack_serial
+            serial::ack_serial,
+            ble::ble_action,
+            ble::subscribe_ble,
+            ble::ack_ble
         ])
         .run(tauri::generate_context!())
         .expect("Smartsole 启动失败，请检查 WebView2 与本地数据目录权限");
