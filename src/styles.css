@@ -58,6 +58,19 @@ h3 { font-size: 1.05rem; }
 }
 
 button, select, input, textarea { font: inherit; color: inherit; }
+select, input:not([type=radio], [type=checkbox]), textarea {
+  padding: 8px 10px;
+  min-height: 2.4rem;
+  border: 1px solid color-mix(in srgb, var(--muted) 50%, var(--paper));
+  background: var(--paper);
+  border-radius: 8px;
+  font-size: 1rem;
+  width: 100%;
+  min-width: 0;
+  color: var(--ink);
+}
+select:disabled, input:disabled { background: var(--soft); color: var(--muted); }
+button.link { color: var(--accent); padding-inline: .5rem; }
 button {
   justify-content: center;
   cursor: pointer;

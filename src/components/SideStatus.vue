@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { sides, type Snapshot } from '../native'
-defineProps<{ snapshot: Snapshot; detailed?: boolean }>()
+defineProps<{ snapshot: Snapshot; detailed?: boolean; diagnosing?: boolean }>()
 </script>
 
 <template>
@@ -12,7 +12,7 @@ defineProps<{ snapshot: Snapshot; detailed?: boolean }>()
     <span v-if="snapshot.connectedSides.includes(side.id)" class="inline">
       <span class="dot connected"></span>已连接
     </span>
-    <span v-else class="inline muted"><span class="dot"></span>未连接</span>
+    <span v-else class="inline muted"><span class="dot"></span>{{ diagnosing ? '未分配' : '未连接' }}</span>
   </div>
 </template>
 

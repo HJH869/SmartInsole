@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, shallowRef, watchEffect } from 'vue'
 import { Activity, Box, Clock, Footprints, Power, Settings as Gear, SlidersHorizontal } from '@lucide/vue'
 import { closeWindow, errorMessage, getSnapshot, type Settings, type Snapshot } from './native'
+import { useSerial } from './serial'
 import MonitorView from './views/MonitorView.vue'
 import DevicesView from './views/DevicesView.vue'
 import SettingsDialog from './components/SettingsDialog.vue'
@@ -26,7 +27,13 @@ const page = computed(() => workspaces[current.value])
 const snapshot = shallowRef<Snapshot>()
 const preferences = ref<InstanceType<typeof SettingsDialog>>()
 const problem = ref('')
+const { state: serial, problem: serialError } = useSerial()
+const diagnosing = computed(() => serial.value?.phase === 'connected')
 const connection = computed(() => {
+  if (serialError.value) return '串口状态未知'
+  if (serial.value?.phase === 'connected') return '串口已打开'
+  if (serial.value?.phase === 'closing') return '正在断开串口'
+  if (serial.value?.phase === 'opening') return '正在连接串口'
   const sides = snapshot.value?.connectedSides
   if (!sides?.length) return '未连接设备'
   if (sides.length === 2) return '双脚已连接'
@@ -113,8 +120,9 @@ onMounted(load)
         外观偏好无法读取，已暂时跟随系统。可在设置中重新选择并保存。
       </p>
       <p v-if="problem" class="warning" role="alert">{{ problem }}</p>
-      <MonitorView v-if="current === 'monitor'" :snapshot="snapshot" />
-      <DevicesView v-else-if="current === 'devices'" :snapshot="snapshot" />
+      <p v-if="serialError" class="warning" role="alert">{{ serialError }}</p>
+      <MonitorView v-if="current === 'monitor'" :snapshot="snapshot" :diagnosing="diagnosing" />
+      <DevicesView v-else-if="current === 'devices'" :snapshot="snapshot" :serial="serial" />
       <section v-else class="empty-state">
         <component :is="page.icon" aria-hidden="true" />
         <h2>{{ empty[current][0] }}</h2>

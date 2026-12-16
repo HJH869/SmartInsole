@@ -1,9 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "workbench",
-  "description": "仅限本地 Smartsole 主窗口读取快照、保存偏好和正常关窗。",
+  "description": "仅限本地 Smartsole 主窗口读取快照、保存偏好、管理串口诊断和正常关窗。",
   "platforms": ["windows"],
   "windows": ["main"],
   "local": true,
-  "permissions": ["allow-get-snapshot", "allow-save-settings", "core:window:allow-close"]
+  "permissions": [
+    "allow-get-snapshot", "allow-save-settings", "core:window:allow-close",
+    "allow-list-serial-ports", "allow-serial-action", "allow-subscribe-serial", "allow-ack-serial"
+  ]
 }

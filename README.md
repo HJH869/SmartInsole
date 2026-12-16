@@ -4,6 +4,13 @@
 
 [技术设计](技术文档.md) · [任务和进度](https://github.com/Weber-5/SmartInsole/milestones) · [工作约定](AGENTS.md) · [验收地图](.cursor/skills/verify-smartsole/features/README.md)
 
+## 串口接收器
+
+1. 打开「设备管理」，插入接收器后点「刷新端口」，通过设备管理器和实物标识核对端口。蓝牙虚拟串口与 USB 接收器会分开标注。切勿按端口号或连接顺序判断足侧。
+2. 默认 512000 bit/s、8 数据位、无校验、1 停止位、无流控。可更改并恢复预设。点「连接串口」后核对驱动实际接受的值。若占用，先关闭其他串口工具。若配置失败，核对驱动和设备资料。
+3. 原始预览显示来源、连接代次、主机时间、字节数及最近的读取块。识别说明书中两类连接提示，其他输入保留为片段或待核验数据。5 秒无负载时提示检查，不据此推断丢包。文本和十六进制均只作诊断。
+4. 「关闭预览」清空显示缓存，继续接收和计数。要释放端口或更换接收器，请点「断开串口」。重连产生新代次。连接、预览和关闭都不生成试次。
+
 ## Windows 构建
 
 开发机准备 [Tauri 2 的 Windows 依赖](https://v2.tauri.app/start/prerequisites/#windows)，包括 MSVC 桌面 C++ 构建工具、Windows SDK、WebView2 和稳定版 Rust（x86_64-pc-windows-msvc）。另需 Node.js 22.12+、npm、Git 与 GitHub CLI。用 PowerShell 从仓库根目录执行，首次下载依赖需要网络或本地缓存。

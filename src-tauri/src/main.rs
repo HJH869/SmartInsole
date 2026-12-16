@@ -1,8 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod feed;
+mod preview;
+mod serial;
 mod settings;
 
-use std::{env, fs, io, path::PathBuf};
+use std::{env, fs, io, path::PathBuf, sync::Arc};
 
 use serde::Serialize;
 use settings::Preferences;
@@ -50,7 +53,7 @@ fn get_snapshot(state: State<'_, Workbench>) -> Snapshot {
     state.snapshot()
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CommandError {
     request_id: Uuid,
@@ -99,6 +102,12 @@ fn data_root(isolated: Option<PathBuf>, hidden: bool, default: PathBuf) -> io::R
 
 fn main() {
     tauri::Builder::default()
+        .manage(Arc::new(serial::Service::new()))
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<Arc<serial::Service>>().shutdown();
+            }
+        })
         .setup(|app| {
             let hidden = env::var("SMARTSOLE_VERIFY_HIDDEN").as_deref() == Ok("1");
             let root = data_root(
@@ -125,7 +134,14 @@ fn main() {
                 .build()?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_snapshot, save_settings])
+        .invoke_handler(tauri::generate_handler![
+            get_snapshot,
+            save_settings,
+            serial::list_serial_ports,
+            serial::serial_action,
+            serial::subscribe_serial,
+            serial::ack_serial
+        ])
         .run(tauri::generate_context!())
         .expect("Smartsole 启动失败，请检查 WebView2 与本地数据目录权限");
 }

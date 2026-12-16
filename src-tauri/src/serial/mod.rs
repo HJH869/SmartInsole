@@ -1,0 +1,348 @@
+mod ports;
+#[cfg(test)]
+mod tests;
+
+use std::{
+    io,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime},
+};
+
+use ports::{Config, Port};
+use serde::{Deserialize, Serialize};
+use tauri::{State, ipc::Channel};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    sync::{oneshot, watch},
+    time,
+};
+use tokio_serial::SerialPort;
+use uuid::Uuid;
+
+use crate::{
+    CommandError,
+    feed::Feed,
+    preview::{Observer, Preview},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fault {
+    Enumerate,
+    Busy,
+    Missing,
+    Config,
+    Open,
+    ReadBack,
+    Lost,
+    Active,
+    Stale,
+}
+
+impl Fault {
+    fn error(self, request_id: Uuid) -> CommandError {
+        let (code, message) = match self {
+            Self::Enumerate => (
+                "SERIAL_ENUMERATION",
+                "无法读取串口列表。请检查设备管理器中的驱动后刷新。",
+            ),
+            Self::Busy => (
+                "SERIAL_BUSY",
+                "端口被占用或无权访问。请关闭串口助手等程序，检查访问权限后重连。",
+            ),
+            Self::Missing => (
+                "SERIAL_MISSING",
+                "端口已消失或设备信息变化。请重新插入接收器，刷新后重新选择。",
+            ),
+            Self::Config => (
+                "SERIAL_CONFIG",
+                "串口参数无效或驱动拒绝配置。请恢复 4.0 预设或核对驱动支持的参数。",
+            ),
+            Self::Open => (
+                "SERIAL_OPEN",
+                "端口打开或配置失败。请核对驱动、波特率和占用情况，恢复 4.0 预设后重试。",
+            ),
+            Self::ReadBack => (
+                "SERIAL_READBACK",
+                "无法读回实际串口参数，已释放端口。请检查驱动后重试。",
+            ),
+            Self::Lost => (
+                "SERIAL_LOST",
+                "串口读取中断。请检查接收器是否拔出，重新插入后刷新并重连。",
+            ),
+            Self::Active => (
+                "SERIAL_ACTIVE",
+                "已有串口正在使用。请先断开并等待释放，再更换端口。",
+            ),
+            Self::Stale => (
+                "SERIAL_STALE",
+                "连接已变化。请核对当前端口和连接代次后再操作。",
+            ),
+        };
+        CommandError {
+            request_id,
+            code,
+            scope: "serial",
+            message,
+            retryable: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Phase {
+    Opening,
+    Connected,
+    Closing,
+    Disconnected,
+    Failed,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    epoch: Uuid,
+    port: Port,
+    requested: Config,
+    actual: Option<Config>,
+    phase: Phase,
+    preview: Option<Preview>,
+    error: Option<CommandError>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Action {
+    Connect { port: Port, config: Config },
+    Disconnect { epoch: Uuid },
+    Preview { epoch: Uuid, visible: bool },
+}
+
+struct Control {
+    epoch: Uuid,
+    request_id: Uuid,
+    stop: Option<oneshot::Sender<()>>,
+    visibility: watch::Sender<bool>,
+}
+
+struct Worker {
+    epoch: Uuid,
+    stop: oneshot::Receiver<()>,
+    visibility: watch::Receiver<bool>,
+}
+
+pub struct Service {
+    control: Mutex<Option<Control>>,
+    feed: Feed<Option<Status>>,
+}
+
+impl Service {
+    pub fn new() -> Self {
+        Self {
+            control: Mutex::default(),
+            feed: Feed::new(None),
+        }
+    }
+
+    fn begin(&self, request_id: Uuid, port: Port, config: Config) -> Result<Option<Worker>, Fault> {
+        config.validate()?;
+        let mut current = self.control.lock().unwrap();
+        if let Some(active) = current.as_ref() {
+            if active.request_id == request_id {
+                return Ok(None);
+            }
+            return Err(Fault::Active);
+        }
+        let epoch = Uuid::new_v4();
+        let (stop, stopped) = oneshot::channel();
+        let (visibility, visible) = watch::channel(true);
+        *current = Some(Control {
+            epoch,
+            request_id,
+            stop: Some(stop),
+            visibility,
+        });
+        self.feed.latest.send_replace(Some(Status {
+            epoch,
+            port,
+            requested: config,
+            actual: None,
+            phase: Phase::Opening,
+            preview: None,
+            error: None,
+        }));
+        Ok(Some(Worker {
+            epoch,
+            stop: stopped,
+            visibility: visible,
+        }))
+    }
+
+    fn publish(&self, epoch: Uuid, update: impl FnOnce(&mut Status)) {
+        self.feed.latest.send_if_modified(|snapshot| {
+            if let Some(s) = snapshot
+                && s.epoch == epoch
+                && matches!(s.phase, Phase::Opening | Phase::Connected)
+            {
+                update(s);
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    fn set_preview(&self, epoch: Uuid, visible: bool) -> Result<(), Fault> {
+        let current = self.control.lock().unwrap();
+        let active = current
+            .as_ref()
+            .filter(|c| c.epoch == epoch && c.stop.is_some())
+            .ok_or(Fault::Stale)?;
+        active.visibility.send(visible).map_err(|_| Fault::Stale)
+    }
+
+    fn disconnect(&self, expected: Option<Uuid>) -> Result<(), Fault> {
+        let mut current = self.control.lock().unwrap();
+        let Some(active) = current.as_mut() else {
+            return Ok(());
+        };
+        if expected.is_some_and(|epoch| epoch != active.epoch) {
+            return Err(Fault::Stale);
+        }
+        if let Some(stop) = active.stop.take() {
+            self.publish(active.epoch, |s| s.phase = Phase::Closing);
+            let _ = stop.send(());
+        }
+        Ok(())
+    }
+
+    pub fn shutdown(&self) {
+        let _ = self.disconnect(None);
+    }
+
+    // Called only after the reader and its Windows handle have been dropped.
+    fn finish(&self, epoch: Uuid, result: Result<(), Fault>) {
+        let mut current = self.control.lock().unwrap();
+        if current.as_ref().is_none_or(|c| c.epoch != epoch) {
+            return;
+        }
+        let old = current.take().unwrap();
+        self.feed.latest.send_modify(|snapshot| {
+            if let Some(s) = snapshot {
+                s.error = result
+                    .err()
+                    .filter(|_| old.stop.is_some())
+                    .map(|f| f.error(old.request_id));
+                s.phase = if s.error.is_some() {
+                    Phase::Failed
+                } else {
+                    Phase::Disconnected
+                };
+                s.preview = None;
+            }
+        });
+    }
+}
+
+impl Worker {
+    async fn start(mut self, service: &Service, port: Port, config: Config) -> Result<(), Fault> {
+        // Windows drivers can block during CreateFile. Never hold the service lock
+        // or reuse this slot before the driver has returned and released the port.
+        let (mut stream, actual) = tokio::task::spawn_blocking(move || ports::open(port, config))
+            .await
+            .map_err(|_| Fault::Open)??;
+        if self.stop.try_recv().is_ok() {
+            return Ok(());
+        }
+        service.publish(self.epoch, |s| {
+            s.actual = Some(actual);
+            s.phase = Phase::Connected;
+        });
+        self.read(service, &mut stream, |port| port.bytes_to_read().is_ok())
+            .await
+    }
+
+    async fn read<R: AsyncRead + Unpin>(
+        &mut self,
+        service: &Service,
+        stream: &mut R,
+        live: impl Fn(&R) -> bool,
+    ) -> Result<(), Fault> {
+        let mut observer = Observer::new(Instant::now());
+        let mut buf = [0; 4096];
+        let mut tick = time::interval(Duration::from_millis(160));
+        tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+        let mut check = time::interval(Duration::from_secs(2));
+        check.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut self.stop => return Ok(()),
+                change = self.visibility.changed() => {
+                    if change.is_err() { return Ok(()); }
+                    observer.set_visible(*self.visibility.borrow_and_update());
+                    service.publish(self.epoch, |s| s.preview = Some(observer.snapshot(Instant::now())));
+                }
+                _ = check.tick() => if !live(stream) { return Err(Fault::Lost); },
+                _ = tick.tick() => {
+                    let view = observer.snapshot(Instant::now());
+                    service.publish(self.epoch, |s| s.preview = Some(view));
+                }
+                result = stream.read(&mut buf) => match result {
+                    Ok(0) => return Err(Fault::Lost),
+                    Ok(length) => observer.receive(&buf[..length], Instant::now(), SystemTime::now()),
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => return Err(Fault::Lost),
+                },
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn list_serial_ports(request_id: Uuid) -> Result<Vec<Port>, CommandError> {
+    tokio::task::spawn_blocking(ports::enumerate)
+        .await
+        .unwrap_or(Err(Fault::Enumerate))
+        .map_err(|f| f.error(request_id))
+}
+
+#[tauri::command]
+pub fn serial_action(
+    service: State<'_, Arc<Service>>,
+    request_id: Uuid,
+    action: Action,
+) -> Result<(), CommandError> {
+    let service = Arc::clone(service.inner());
+    let result =
+        match action {
+            Action::Connect { port, config } => service
+                .begin(request_id, port.clone(), config)
+                .map(|worker| {
+                    if let Some(worker) = worker {
+                        tauri::async_runtime::spawn(async move {
+                            let epoch = worker.epoch;
+                            let result = worker.start(&service, port, config).await;
+                            service.finish(epoch, result);
+                        });
+                    }
+                }),
+            Action::Disconnect { epoch } => service.disconnect(Some(epoch)),
+            Action::Preview { epoch, visible } => service.set_preview(epoch, visible),
+        };
+    result.map_err(|fault| fault.error(request_id))
+}
+
+#[tauri::command]
+pub fn subscribe_serial(
+    service: State<'_, Arc<Service>>,
+    subscription_id: Uuid,
+    channel: Channel<Option<Status>>,
+) {
+    service.feed.subscribe(subscription_id, channel);
+}
+
+#[tauri::command]
+pub fn ack_serial(service: State<'_, Arc<Service>>, subscription_id: Uuid) {
+    service.feed.acknowledge(subscription_id);
+}

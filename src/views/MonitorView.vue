@@ -2,7 +2,7 @@
 import { HardDrive } from '@lucide/vue'
 import SideStatus from '../components/SideStatus.vue'
 import { sides, type Snapshot } from '../native'
-defineProps<{ snapshot: Snapshot }>()
+defineProps<{ snapshot: Snapshot; diagnosing: boolean }>()
 </script>
 
 <template>
@@ -28,7 +28,9 @@ defineProps<{ snapshot: Snapshot }>()
           <figcaption>{{ side.label }}</figcaption>
         </figure>
       </div>
-      <p class="waiting">{{ snapshot.connectedSides.length ? '等待有效信号' : '等待连接鞋垫' }}</p>
+      <p class="waiting">
+        {{ diagnosing ? '请在设备管理中核对原始字节' : snapshot.connectedSides.length ? '等待有效信号' : '等待连接鞋垫' }}
+      </p>
     </section>
     <div class="signals">
       <section aria-labelledby="load-title" class="load">
@@ -55,9 +57,9 @@ defineProps<{ snapshot: Snapshot }>()
       <section aria-labelledby="acquisition-title" class="status">
         <div class="row">
           <h2 id="acquisition-title">采集状态</h2>
-          <span class="hint">暂无信号</span>
+          <span class="hint">{{ diagnosing ? '仅诊断 · 足侧待核验' : '暂无信号' }}</span>
         </div>
-        <SideStatus :snapshot="snapshot" />
+        <SideStatus :snapshot="snapshot" :diagnosing="diagnosing" />
         <div class="storage inline hint" role="status" aria-label="保存状态">
           <HardDrive aria-hidden="true" />{{ snapshot.saving ? '保存中' : '无待保存数据' }}
         </div>

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { readdirSync, writeFileSync } from 'node:fs'
 import { get, put, launch, shutdown } from './desktop.mjs'
@@ -206,5 +207,87 @@ export async function settings(run, session) {
   return restart
 }
 
-export const journeys = { startup, navigation, settings }
+export async function serial(run, session) {
+  const { page } = session
+  await atWorkspace(session, '实时监测')
+  await click(run, page, '查看设备')
+  await atWorkspace(session, '设备管理')
+  const panel = page.getByRole('region', { name: '串口接收器' })
+  const pick = (name) => panel.getByRole('combobox', { name, exact: true })
+  const baud = panel.getByRole('spinbutton', { name: '波特率 (bit/s)' })
+  const connect = control(page, '连接串口')
+  const listStatus = panel.getByRole('status', { name: '串口列表状态' })
+  const windowsPorts = () => execFileSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', '[System.IO.Ports.SerialPort]::GetPortNames()'],
+    { encoding: 'utf8', windowsHide: true, timeout: 15000 },
+  ).trim().split(/\r?\n/).filter((s) => /^COM[1-9]\d*$/.test(s)).sort()
+  const checkList = async () => {
+    await listStatus.filter({ hasText: /已发现|未发现/ }).waitFor()
+    const names = await pick('串口').locator('option:not([disabled])').evaluateAll(
+      (options) => options.map((o) => o.value).sort(),
+    )
+    assert.deepEqual(names, windowsPorts(), 'Displayed ports must match independent Windows enumeration')
+    run.log('serial-enumeration', { portCount: names.length, opened: false })
+    return names
+  }
+  const checkPreset = async () => {
+    assert.equal(await baud.inputValue(), '512000')
+    for (const [label, value] of [['数据位', 'Eight'], ['校验', 'None'], ['停止位', 'One'], ['流控', 'None']])
+      assert.equal(await pick(label).inputValue(), value)
+  }
+  const initial = await checkList()
+  await checkPreset()
+  assert(await connect.isDisabled())
+  assert.equal(await pick('串口').inputValue(), '')
+  await capture(run, page, '30-serial')
+  await click(run, page, '刷新端口')
+  assert.deepEqual(await checkList(), initial)
+  if (initial.length) {
+    run.log('select-port', { selected: true, openRequested: false })
+    await pick('串口').selectOption(initial[0])
+    assert(await connect.isEnabled())
+    await click(run, page, '刷新端口')
+    await checkList()
+    assert.equal(await pick('串口').inputValue(), initial[0])
+    if (initial.length > 1) {
+      await pick('串口').selectOption(initial[1])
+      assert.equal(await pick('串口').inputValue(), initial[1])
+      run.log('switch-port', { openRequested: false })
+    }
+  } else {
+    assert(await pick('串口').isDisabled())
+    assert.match(await listStatus.innerText(), /检查驱动/)
+  }
+  run.log('edit-port', { baud: 0, expect: 'rejected' })
+  await baud.fill('0')
+  await panel.getByRole('alert').filter({ hasText: '波特率' }).waitFor()
+  assert(await connect.isDisabled())
+  await capture(run, page, '31-serial-invalid')
+  await baud.fill('115200')
+  await pick('校验').selectOption('Even')
+  await pick('流控').selectOption('Hardware')
+  await pick('停止位').selectOption('Two')
+  await pick('数据位').selectOption('Five')
+  await panel.getByRole('alert').filter({ hasText: '停止位' }).waitFor()
+  assert(await connect.isDisabled())
+  await pick('数据位').selectOption('Seven')
+  assert.equal(await connect.isEnabled(), initial.length > 0)
+  await capture(run, page, '32-serial-edited')
+  await click(run, page, '恢复 4.0 预设')
+  await checkPreset()
+  assert.equal(await page.getByRole('alert').count(), 0)
+  await page.getByText('原始字节预览', { exact: true }).waitFor()
+  await capture(run, page, '33-serial-restored')
+  const original = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  await page.setViewportSize({ width: 900, height: 560 })
+  await capture(run, page, '34-serial-compact')
+  assert(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await page.setViewportSize(original)
+  await click(run, page, '实时监测')
+  await atWorkspace(session, '实时监测')
+  assert.deepEqual(files(run), [], 'Configuring serial diagnostics cannot create a trial')
+}
+
+export const journeys = { startup, navigation, serial, settings }
 export { capture }

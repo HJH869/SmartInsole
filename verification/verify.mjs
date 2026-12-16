@@ -10,7 +10,7 @@ const [command = 'run', arg] = process.argv.slice(2)
 async function verify(feature) {
   const cases = feature === 'all' ? Object.keys(journeys) : [feature]
   if (!cases.every((name) => Object.hasOwn(journeys, name)))
-    throw Error('Choose all, startup, navigation or settings')
+    throw Error('Choose all or ' + Object.keys(journeys).join(', '))
   const run = newRun(command === 'inspect' ? 'diagnostic' : feature)
   const passed = []
   const problems = []
@@ -110,7 +110,7 @@ async function verify(feature) {
 try {
   if (command === 'doctor') await doctor(arg)
   else if (command === 'run' || command === 'inspect') await verify(arg ?? 'all')
-  else throw Error('Usage: run [startup|navigation|settings|all], inspect, doctor <run-id>')
+  else throw Error('Usage: run [feature|all], inspect, doctor <run-id>')
 } catch (e) {
   console.error(e.message)
   process.exitCode = e.code === 'WAITING_FOR_APP' ? 2 : 1
