@@ -9,6 +9,7 @@ import {
 import RawPreview from './RawPreview.vue'
 import SerialInspector from './SerialInspector.vue'
 import SerialReadings from './SerialReadings.vue'
+import SerialRate from './SerialRate.vue'
 
 const props = defineProps<{ status: SerialStatus | null | undefined }>()
 const ports = ref<Port[]>([])
@@ -160,6 +161,7 @@ onMounted(refresh)
       </template>
     </div>
     <SerialReadings v-if="status?.phase === 'connected' && status.readings" :summary="status.readings" />
+    <SerialRate :status="status" :pending="pending" @send="perform" />
     <RawPreview v-if="status?.phase === 'connected' && status.preview" :key="status.epoch"
       :source="status.port.name" :epoch="status.epoch" :data="status.preview" @visibility="togglePreview" />
     <div v-else-if="!locked" class="preview-empty">

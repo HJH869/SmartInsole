@@ -1,7 +1,7 @@
 use super::*;
 use tokio::io::AsyncWriteExt;
 
-fn config() -> Config {
+pub(super) fn config() -> Config {
     serde_json::from_str(
         r#"{
         "baudRate":512000,"dataBits":"Eight","parity":"None","stopBits":"One","flowControl":"None"
@@ -15,6 +15,84 @@ fn source() -> Port {
         name: "offline".into(),
         description: "unit test input".into(),
     }
+}
+
+#[tokio::test]
+async fn reader_and_commands_share_one_stream_and_reject_old_epoch() {
+    let service = Arc::new(Service::new());
+    let mut worker = service
+        .begin(Uuid::new_v4(), source(), config())
+        .unwrap()
+        .unwrap();
+    let epoch = worker.epoch;
+    let (mut wire, mut port) = tokio::io::duplex(512);
+    let owner = service.clone();
+    let handle = tokio::spawn(async move {
+        let result = worker.read(&owner, &mut port, |_| true).await;
+        owner.finish(epoch, result);
+    });
+    let query = rate::Request::Query {
+        side: protocol::Side::R,
+        isolated: true,
+    };
+    assert!(matches!(
+        service.dispatch(Uuid::new_v4(), query),
+        Err(Fault::Stale)
+    ));
+    assert_eq!(
+        service.dispatch(epoch, query).unwrap().await.unwrap(),
+        Err(Fault::RateGuard)
+    );
+    let line = "R,0,0,1,1,2,3,1,2,3,4,5,6,3.80\r\n";
+    wire.write_all(line.repeat(2).as_bytes()).await.unwrap();
+    observe(&service, |p| p.total_blocks == "1").await;
+    service
+        .dispatch(epoch, query)
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    let mut read = [0; 7];
+    time::timeout(Duration::from_secs(2), wire.read_exact(&mut read))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&read, b"RATE?\r\n");
+    wire.write_all(b"RATE=5").await.unwrap();
+    observe(&service, |p| p.total_blocks == "2").await;
+    wire.write_all(b"0\r\n").await.unwrap();
+    observe(&service, |p| p.total_blocks == "3").await;
+    let status = serde_json::to_value(service.feed.latest.borrow().clone()).unwrap();
+    assert_eq!(status["rate"]["confirmedHz"], 50);
+    assert_eq!(status["readings"]["sides"][1]["count"], "2");
+    let ticket = serde_json::from_value(status["rate"]["ticket"].clone()).unwrap();
+    service
+        .dispatch(
+            epoch,
+            rate::Request::Set {
+                side: protocol::Side::R,
+                isolated: true,
+                hz: 100,
+                ticket,
+            },
+        )
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    let mut command = [0; 10];
+    time::timeout(Duration::from_secs(2), wire.read_exact(&mut command))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&command, b"RATE=100\r\n");
+    wire.write_all(b"ERR RATE\r\n").await.unwrap();
+    observe(&service, |p| p.total_blocks == "4").await;
+    let status = serde_json::to_value(service.feed.latest.borrow().clone()).unwrap();
+    assert_eq!(status["rate"]["state"], "rejected");
+    service.shutdown();
+    handle.await.unwrap();
+    assert!(service.dispatch(epoch, query).is_err());
 }
 
 #[test]

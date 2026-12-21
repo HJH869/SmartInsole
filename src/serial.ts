@@ -16,6 +16,14 @@ const summary = z.object({
   sides: z.tuple([foot, foot]), invalid: counter, lastError: z.string().nullable(),
   notices: counter, replies: counter,
 })
+const rate = z.object({
+  state: z.enum(['waiting', 'available', 'querying', 'confirmed', 'setting', 'accepted',
+    'rejected', 'conflict', 'timeout', 'mismatch', 'stale', 'wrongConfig']),
+  target: z.enum(['L','R']).nullable(),
+  confirmedHz: z.int().min(1).max(100).nullable(),
+  requestedHz: z.int().min(1).max(100).nullable(),
+  ticket: z.uuid().nullable(),
+})
 export type SerialSummary = z.infer<typeof summary>
 
 export async function inspectSerialText(text: string) {
@@ -37,6 +45,7 @@ const status = z.object({
   error: fault.nullable(),
   preview: diagnostic.nullable(),
   readings: summary.nullable(),
+  rate: rate.nullable(),
 })
 
 export type Port = z.infer<typeof port>
@@ -64,6 +73,10 @@ export type SerialAction =
   | { type: 'connect'; port: Port; config: Config }
   | { type: 'disconnect'; epoch: string }
   | { type: 'preview'; epoch: string; visible: boolean }
+  | { type: 'rate'; epoch: string; request:
+      | { type: 'query'; side: 'L' | 'R'; isolated: boolean }
+      | { type: 'set'; side: 'L' | 'R'; isolated: boolean; hz: number; ticket: string }
+    }
 
 export function serialAction(action: SerialAction) {
   return invoke<void>('serial_action', { requestId: crypto.randomUUID(), action })

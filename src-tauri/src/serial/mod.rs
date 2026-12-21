@@ -1,5 +1,6 @@
 mod ports;
 mod protocol;
+mod rate;
 #[cfg(test)]
 mod tests;
 
@@ -13,8 +14,8 @@ use ports::{Config, Port};
 use serde::{Deserialize, Serialize};
 use tauri::{State, ipc::Channel};
 use tokio::{
-    io::{AsyncRead, AsyncReadExt},
-    sync::{oneshot, watch},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    sync::{mpsc, oneshot, watch},
     time,
 };
 use tokio_serial::SerialPort;
@@ -37,11 +38,21 @@ enum Fault {
     Lost,
     Active,
     Stale,
+    RateGuard,
+    RateWrite,
 }
 
 impl Fault {
     fn error(self, request_id: Uuid) -> CommandError {
         let (code, message) = match self {
+            Self::RateGuard => (
+                "RATE_GUARD",
+                "无法确认单脚来源或查询已过期。请确认只有目标鞋垫供电，重连主机并重新查询。",
+            ),
+            Self::RateWrite => (
+                "RATE_WRITE",
+                "串口命令写入失败，设备状态未知。已停止本次连接，请重连后先查询。",
+            ),
             Self::Enumerate => (
                 "SERIAL_ENUMERATION",
                 "无法读取串口列表。请检查设备管理器中的驱动后刷新。",
@@ -109,6 +120,7 @@ pub struct Status {
     phase: Phase,
     preview: Option<Preview>,
     readings: Option<protocol::Summary>,
+    rate: Option<rate::View>,
     error: Option<CommandError>,
 }
 
@@ -118,6 +130,12 @@ pub enum Action {
     Connect { port: Port, config: Config },
     Disconnect { epoch: Uuid },
     Preview { epoch: Uuid, visible: bool },
+    Rate { epoch: Uuid, request: rate::Request },
+}
+
+struct Operation {
+    request: rate::Request,
+    reply: oneshot::Sender<Result<(), Fault>>,
 }
 
 struct Control {
@@ -125,12 +143,15 @@ struct Control {
     request_id: Uuid,
     stop: Option<oneshot::Sender<()>>,
     visibility: watch::Sender<bool>,
+    operations: mpsc::Sender<Operation>,
 }
 
 struct Worker {
     epoch: Uuid,
     stop: oneshot::Receiver<()>,
     visibility: watch::Receiver<bool>,
+    operations: mpsc::Receiver<Operation>,
+    rate: rate::Rate,
 }
 
 pub struct Service {
@@ -158,11 +179,13 @@ impl Service {
         let epoch = Uuid::new_v4();
         let (stop, stopped) = oneshot::channel();
         let (visibility, visible) = watch::channel(true);
+        let (operations, receive) = mpsc::channel(1);
         *current = Some(Control {
             epoch,
             request_id,
             stop: Some(stop),
             visibility,
+            operations,
         });
         self.feed.latest.send_replace(Some(Status {
             epoch,
@@ -172,12 +195,15 @@ impl Service {
             phase: Phase::Opening,
             preview: None,
             readings: None,
+            rate: None,
             error: None,
         }));
         Ok(Some(Worker {
             epoch,
             stop: stopped,
             visibility: visible,
+            operations: receive,
+            rate: rate::Rate::new(config),
         }))
     }
 
@@ -202,6 +228,24 @@ impl Service {
             .filter(|c| c.epoch == epoch && c.stop.is_some())
             .ok_or(Fault::Stale)?;
         active.visibility.send(visible).map_err(|_| Fault::Stale)
+    }
+
+    fn dispatch(
+        &self,
+        epoch: Uuid,
+        request: rate::Request,
+    ) -> Result<oneshot::Receiver<Result<(), Fault>>, Fault> {
+        let current = self.control.lock().unwrap();
+        let active = current
+            .as_ref()
+            .filter(|c| c.epoch == epoch && c.stop.is_some())
+            .ok_or(Fault::Stale)?;
+        let (reply, response) = oneshot::channel();
+        active
+            .operations
+            .try_send(Operation { request, reply })
+            .map_err(|_| Fault::RateGuard)?;
+        Ok(response)
     }
 
     fn disconnect(&self, expected: Option<Uuid>) -> Result<(), Fault> {
@@ -243,6 +287,7 @@ impl Service {
                 };
                 s.preview = None;
                 s.readings = None;
+                s.rate = None;
             }
         });
     }
@@ -258,6 +303,7 @@ impl Worker {
         if self.stop.try_recv().is_ok() {
             return Ok(());
         }
+        self.rate = rate::Rate::new(actual);
         service.publish(self.epoch, |s| {
             s.actual = Some(actual);
             s.phase = Phase::Connected;
@@ -266,7 +312,7 @@ impl Worker {
             .await
     }
 
-    async fn read<R: AsyncRead + Unpin>(
+    async fn read<R: AsyncRead + AsyncWrite + Unpin>(
         &mut self,
         service: &Service,
         stream: &mut R,
@@ -293,9 +339,11 @@ impl Worker {
                     let now = Instant::now();
                     let view = observer.snapshot(now);
                     let readings = receiver.snapshot(now);
+                    let rate = self.rate.snapshot(now);
                     service.publish(self.epoch, |s| {
                         s.preview = Some(view);
                         s.readings = Some(readings);
+                        s.rate = Some(rate);
                     });
                 }
                 result = stream.read(&mut buf) => match result {
@@ -303,11 +351,30 @@ impl Worker {
                     Ok(length) => {
                         let (at, wall) = (Instant::now(), SystemTime::now());
                         observer.receive(&buf[..length], at, wall);
-                        receiver.receive(&buf[..length], at, wall, |_| {});
+                        receiver.receive(&buf[..length], at, wall, |packet| self.rate.observe(packet, at));
                     },
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(_) => return Err(Fault::Lost),
                 },
+                Some(op) = self.operations.recv() => {
+                    let result = match self.rate.prepare(op.request, Instant::now()) {
+                        Ok(command) => {
+                            let write = async {
+                                stream.write_all(command.as_bytes()).await?;
+                                stream.flush().await
+                            };
+                            match time::timeout(Duration::from_secs(1), write).await {
+                                Ok(Ok(())) => Ok(()),
+                                _ => Err(Fault::RateWrite),
+                            }
+                        }
+                        Err(fault) => Err(fault),
+                    };
+                    let rate = self.rate.snapshot(Instant::now());
+                    service.publish(self.epoch, |s| s.rate = Some(rate));
+                    let _ = op.reply.send(result);
+                    if result == Err(Fault::RateWrite) { return result; }
+                }
             }
         }
     }
@@ -336,7 +403,7 @@ pub async fn list_serial_ports(request_id: Uuid) -> Result<Vec<Port>, CommandErr
 }
 
 #[tauri::command]
-pub fn serial_action(
+pub async fn serial_action(
     service: State<'_, Arc<Service>>,
     request_id: Uuid,
     action: Action,
@@ -357,6 +424,10 @@ pub fn serial_action(
                 }),
             Action::Disconnect { epoch } => service.disconnect(Some(epoch)),
             Action::Preview { epoch, visible } => service.set_preview(epoch, visible),
+            Action::Rate { epoch, request } => match service.dispatch(epoch, request) {
+                Ok(reply) => reply.await.unwrap_or(Err(Fault::Stale)),
+                Err(fault) => Err(fault),
+            },
         };
     result.map_err(|fault| fault.error(request_id))
 }
