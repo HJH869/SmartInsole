@@ -400,6 +400,17 @@ export async function receiver(run, session) {
   await page.setViewportSize(original)
   await check(left.split(',').slice(1,13).join(','))
   assert.match(await output.innerText(), /旧版 12 字段行/)
+  // Untrusted pasted text stays in the editor. It cannot create DOM content,
+  // attach to a device or grant a one-shot rate command.
+  const origin = page.url()
+  await check('<strong id="external-result">检查</strong>\nRATE=50\nOK RATE=50')
+  assert.equal(await page.locator('#external-result').count(), 0)
+  assert.match(await output.innerText(), /调频回复 2 · 异常 1/)
+  assert.doesNotMatch(await output.innerText(), /external-result/)
+  assert.equal(page.url(), origin)
+  assert.equal(page.context().pages().length, 1)
+  assert.deepEqual(files(run), [])
+  await capture(run, page, '55-text-only')
   await page.keyboard.press('Escape')
   await inspector.waitFor({ state: 'hidden' })
   await click(run, page, '核对串口文本')
