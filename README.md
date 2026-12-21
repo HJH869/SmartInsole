@@ -79,7 +79,9 @@ npm.cmd --prefix verification run windows:bundle
 3. 若 Windows 图形驱动异常，执行 `.\smartsole.exe --basic-graphics` 强制关闭 GPU 加速和 WebGL。工作台仍可离线使用，侧栏显示基础图形提示。两种模式使用各自的 WebView2 配置，共用应用数据目录。
 4. 升级前先结束留样、备份数据并退出应用。安装较新版本后核对原位置与文件。普通卸载不选择删除应用数据。不要使用清除应用数据参数，不要在安装目录内保存研究记录。
 
-仓库的 [Windows 离线交付检查](.github/workflows/windows-offline.yml) 只能手动触发。新旧版本分别构建，再交给另一台临时 Windows x64 虚拟机。安装器和应用仅从系统 PATH 启动，按程序限制出站网络，并用 WebView 离线重载复核。检查中文目录、重启、升级、卸载及隔离保留文件的摘要。验证工具本身需要 Node 和 GitHub 通信。仅在一次性虚拟机执行安装/卸载脚本。真实试次保留由 T19 另验。
+仓库的 [Windows 离线交付检查](.github/workflows/windows-offline.yml) 只能手动触发。默认分别构建新旧版本，再交给另一台临时 Windows x64 虚拟机。可指定 `packages_run` 复测同一工作流在 main 构建且尚未过期的同版本安装包，日志以原包提交和摘要为准。安装器和应用仅从系统 PATH 启动，按程序限制出站网络，并用 WebView 离线重载复核。检查中文目录、重启、升级、卸载及隔离保留文件的摘要。验证工具本身需要 Node 和 GitHub 通信。仅在一次性虚拟机执行安装/卸载脚本。真实试次保留由 T19 另验。
+
+本机使用普通用户终端运行桌面验收。[WebView2 对管理员进程的限制](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/security#recommended-privilege-level-for-webview2-host-applications)会使环境变量中的调试端口失效。托管虚拟机使用校验过摘要的 [gsudo 便携版](https://github.com/gerardog/gsudo/releases/tag/v2.6.1) 降至普通用户完整性级别运行验收器和桌面应用。该工具不随应用分发。
 
 ## 真实桌面验收
 

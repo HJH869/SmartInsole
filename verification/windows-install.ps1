@@ -69,11 +69,17 @@ function Test-InstalledVersion([string] $Version, [string] $Journey) {
     $env:SMARTSOLE_VERIFY_ISOLATED = '1'
     try {
         $prior = @(Get-ChildItem -LiteralPath "$root/artifacts/verification" -Directory).Name
-        $output = npm.cmd --prefix verification run desktop -- run $Journey 2>&1
+        # WebView2 ignores environment debugging flags on elevated hosts.
+        # Keep the release binary and machine policy unchanged. Both verifier
+        # and desktop run at standard user integrity on this hosted VM.
+        $output = & $medium --integrity Medium --direct --wait $node ./verification/verify.mjs run $Journey 2>&1
         $code = $LASTEXITCODE
         $dirs = @(Get-ChildItem -LiteralPath "$root/artifacts/verification" -Directory |
             Where-Object { $_.Name -notin $prior -and $_.Name -match '^\d{13}-[a-f0-9]{12}$' })
-        if ($dirs.Count -ne 1) { throw "Missing verifier run ($code)" }
+        if ($dirs.Count -ne 1) {
+            $stage = if ($output -match 'WAITING_FOR_APP') { 'environment' } elseif ($output -match 'EACCES|EPERM|Access is denied') { 'permissions' } else { 'bootstrap' }
+            throw "Missing verifier run ($code, $stage)"
+        }
         $report = Get-Content -Raw -LiteralPath "$($dirs[0].FullName)/result.json" | ConvertFrom-Json
         if ($code -ne 0 -or $report.mode -ne 'run' -or $report.status -ne 'passed' -or
             $Journey -notin $report.passed -or !$report.cleaned -or !$report.screenshots.Count) {
@@ -100,6 +106,23 @@ function Install-Candidate([string] $Version) {
 # Keep runner connectivity for the verifier and GitHub. Restrict the payloads.
 $setupTemp = Join-Path $root 'artifacts\verification\setup-temp'
 New-Item -ItemType Directory -Path $install, $setupTemp | Out-Null
+# Only a verification dependency on the ephemeral VM. No installation or PATH changes.
+$archive = Join-Path $env:RUNNER_TEMP 'gsudo.portable.zip'
+$helper = Join-Path $env:RUNNER_TEMP 'medium-integrity'
+Invoke-WebRequest -Uri 'https://github.com/gerardog/gsudo/releases/download/v2.6.1/gsudo.portable.zip' -OutFile $archive
+if ((Get-FileHash -LiteralPath $archive).Hash -ne '21130BF178D7B9891207F00BFF56F05B6B363CE9CEC7B2D084E45FB12EE51F44') {
+    throw 'Unexpected integrity helper digest'
+}
+Expand-Archive -LiteralPath $archive -DestinationPath $helper
+$medium = Join-Path $helper 'x64\gsudo.exe'
+$node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+$account = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+# Only the current VM account needs write access to the test output directory.
+icacls.exe "$root\artifacts\verification" /grant "*$($account):(OI)(CI)M" | Out-Null
+if ($LASTEXITCODE) { throw 'Cannot prepare evidence directory for this account' }
+$identity = & $medium --integrity Medium --direct --wait whoami.exe /groups
+if ($LASTEXITCODE -ne 0 -or !($identity -match 'S-1-16-8192\b')) { throw 'Expected a standard-integrity test session' }
+Write-Output 'Standard user integrity confirmed for desktop verification.'
 if (@(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object Enabled -ne 'True').Count) {
     Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True
 }
