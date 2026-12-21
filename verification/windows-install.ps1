@@ -21,13 +21,44 @@ foreach ($path in @($install, $registry, $normal, 'HKLM:\Software\Microsoft\Wind
 
 function Invoke-IsolatedSetup([string] $Binary, [string[]] $Params) {
     $originalPath = $env:PATH
+    $originalTemp = $env:TEMP
+    $originalTmp = $env:TMP
     try {
         $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+        $env:TEMP = $env:TMP = $setupTemp
         $process = Start-Process -FilePath $Binary -ArgumentList $Params -WindowStyle Hidden -Wait -PassThru
         if ($process.ExitCode -ne 0) { throw "Setup exited with $($process.ExitCode)" }
     } finally {
         $env:PATH = $originalPath
+        $env:TEMP = $originalTemp
+        $env:TMP = $originalTmp
     }
+}
+
+function Block-PayloadNetwork([string] $Binary) {
+    # Resolve the parent before registering paths that do not exist until setup.
+    $parent = (Resolve-Path -LiteralPath (Split-Path -Parent $Binary)).ProviderPath
+    $file = Split-Path -Leaf $Binary
+    $full = Join-Path $parent $file
+    $rule = "Smartsole offline $file"
+    Write-Output "Registering outbound restriction for $file"
+    netsh.exe advfirewall firewall add rule "name=$rule" dir=out action=block "program=$full" enable=yes profile=any
+    if ($LASTEXITCODE -ne 0) { throw "Cannot restrict $file" }
+    $active = @(Get-NetFirewallRule -PolicyStore ActiveStore -DisplayName $rule |
+        Where-Object { $_.Direction -eq 'Outbound' -and $_.Enabled -eq 'True' -and $_.Action -eq 'Block' })
+    if ($active.Count -ne 1 -or
+        [Environment]::ExpandEnvironmentVariables(($active | Get-NetFirewallApplicationFilter).Program) -ne $full) {
+        throw "No active outbound block for $file"
+    }
+}
+
+function Get-WebViewVersion {
+    $key = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+    foreach ($base in @('HKLM:\SOFTWARE\WOW6432Node','HKCU:\SOFTWARE')) {
+        $value = Get-ItemPropertyValue -LiteralPath "$base\$key" -Name pv -ErrorAction SilentlyContinue
+        if ($value) { return $value }
+    }
+    return 'missing'
 }
 
 function Test-InstalledVersion([string] $Version, [string] $Journey) {
@@ -62,15 +93,26 @@ function Install-Candidate([string] $Version) {
         throw 'Package digest mismatch'
     }
     Write-Output "Installing $Version SHA-256 $hash"
-    New-NetFirewallRule -DisplayName "Smartsole offline setup $Version" -Program $setup -Direction Outbound -Action Block | Out-Null
+    Block-PayloadNetwork $setup
     Invoke-IsolatedSetup $setup @('/S', '/NS', "/D=$install")
 }
 
 # Keep runner connectivity for the verifier and GitHub. Restrict the payloads.
-foreach ($binary in @($desktop, $uninstaller, (Join-Path $env:TEMP 'MicrosoftEdgeWebView2RuntimeInstaller.exe'))) {
-    New-NetFirewallRule -DisplayName "Smartsole offline $(Split-Path -Leaf $binary)" -Program $binary -Direction Outbound -Action Block | Out-Null
+$setupTemp = Join-Path $root 'artifacts\verification\setup-temp'
+New-Item -ItemType Directory -Path $install, $setupTemp | Out-Null
+if (@(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object Enabled -ne 'True').Count) {
+    Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True
+}
+if (@(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object Enabled -ne 'True').Count) {
+    throw 'VM firewall is inactive'
+}
+Write-Output "WebView2 before install: $(Get-WebViewVersion)"
+foreach ($binary in @($desktop, $uninstaller, (Join-Path $setupTemp 'MicrosoftEdgeWebView2RuntimeInstaller.exe'))) {
+    Block-PayloadNetwork $binary
 }
 Install-Candidate $old
+Write-Output "WebView2 after install: $(Get-WebViewVersion)"
+if ((Get-WebViewVersion) -eq 'missing') { throw 'WebView2 is unavailable after setup' }
 Test-InstalledVersion $old 'startup'
 $before = (Get-FileHash -LiteralPath $desktop).Hash
 New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force | Out-Null
