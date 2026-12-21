@@ -1,5 +1,8 @@
 use super::*;
 use crate::ble::types::Mode;
+use crate::diagnostics::verify_file;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::time::{Duration, UNIX_EPOCH};
 
 fn source() -> Source {
@@ -175,7 +178,7 @@ async fn corrupt_readback_and_write_errors_never_publish_success() {
     let mut expected = Sha256::new();
     expected.update(b"unrelated");
     assert_eq!(
-        verify_file(&root.path().join(output.file), expected),
+        verify_file(&root.path().join(output.file), expected).map_err(Fault::from),
         Err(Fault::Verify)
     );
 }

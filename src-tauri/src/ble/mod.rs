@@ -276,7 +276,7 @@ impl Hub {
     }
 
     fn show_directory(&self) -> Result<()> {
-        capture::checked_directory(&self.directory)?;
+        crate::diagnostics::checked_directory(&self.directory)?;
         let windows = std::env::var_os("SystemRoot")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())

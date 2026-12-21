@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ble;
+mod diagnostics;
 mod feed;
 mod preview;
 mod serial;

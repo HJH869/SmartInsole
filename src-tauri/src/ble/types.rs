@@ -1,32 +1,9 @@
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+pub use crate::diagnostics::Arrival;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::preview::Preview;
-
-#[derive(Clone, Copy, Debug)]
-pub struct Arrival {
-    pub at: Instant,
-    pub wall: SystemTime,
-}
-
-impl Arrival {
-    pub fn now() -> Self {
-        Self {
-            at: Instant::now(),
-            wall: SystemTime::now(),
-        }
-    }
-
-    pub fn unix_ms(self) -> String {
-        self.wall
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis()
-            .to_string()
-    }
-}
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
