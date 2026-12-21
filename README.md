@@ -62,8 +62,24 @@ npm.cmd run desktop:build -- -- --locked
 ```
 
 - 开发调试用 `npm.cmd run dev`。开发服务仅监听本机 1420 端口，普通浏览器不提供原生工作台。
-- 使用内嵌界面用 `.\src-tauri\target\release\smartsole.exe`。目标机需 WebView2，无需 Node、Rust、Python、C 工具链或开发服务器。本命令生成单机可执行文件，离线安装和升级验收见 #17。
+- 使用内嵌界面用 `.\src-tauri\target\release\smartsole.exe`。目标机需 WebView2，无需 Node、Rust、Python、C 工具链或开发服务器。
 - 默认数据目录为 `%LOCALAPPDATA%\io.github.weber-5.smartsole`。只有明确保存设置才写入 `preferences.json`。可用 `SMARTSOLE_DATA_DIR` 指定专用绝对目录，WebView2 使用其下的 `webview`。不要把个人数据和诊断结果推到仓库。
+
+### Windows x64 离线交付
+
+开发机完成 npm 依赖安装后，运行以下命令。首次打包需联网取得 NSIS 和 Microsoft WebView2 独立安装程序。核对包内文件使用 7-Zip（非默认安装位置请设置 `SMARTSOLE_7ZIP` 为 7z.exe 的绝对路径）。
+
+```powershell
+npm.cmd run windows:package
+npm.cmd --prefix verification run windows:bundle
+```
+
+1. 将 `artifacts/windows/<版本>/` 中的安装包和 `SHA256SUMS.txt` 一同交接。在目标机用 `Get-FileHash -Algorithm SHA256` 核对安装包。包内是 x64 应用和 WebView2 完整运行库安装程序。打包会写入 NSIS 类型标记，交接目录的单文件程序取自包内。
+2. 双击 `Smartsole_<版本>_x64-setup.exe`，按当前用户安装。若系统已有 WebView2 可直接运行单文件 `smartsole.exe`。Smartsole 测试版自身尚未做发布者签名。实验机需具备主机对应的 USB 串口驱动，电脑直连另需已开启的低功耗蓝牙适配器和系统权限。安装包不替换硬件驱动。
+3. 若 Windows 图形驱动异常，执行 `.\smartsole.exe --basic-graphics` 强制关闭 GPU 加速和 WebGL。工作台仍可离线使用，侧栏显示基础图形提示。两种模式使用各自的 WebView2 配置，共用应用数据目录。
+4. 升级前先结束留样、备份数据并退出应用。安装较新版本后核对原位置与文件。普通卸载不选择删除应用数据。不要使用清除应用数据参数，不要在安装目录内保存研究记录。
+
+仓库的 [Windows 离线交付检查](.github/workflows/windows-offline.yml) 只能手动触发。新旧版本分别构建，再交给另一台临时 Windows x64 虚拟机。安装器和应用仅从系统 PATH 启动，按程序限制出站网络，并用 WebView 离线重载复核。检查中文目录、重启、升级、卸载及隔离保留文件的摘要。验证工具本身需要 Node 和 GitHub 通信。仅在一次性虚拟机执行安装/卸载脚本。真实试次保留由 T19 另验。
 
 ## 真实桌面验收
 

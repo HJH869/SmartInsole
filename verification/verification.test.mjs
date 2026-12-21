@@ -7,6 +7,33 @@ import { cleanRun, doctor } from './desktop.mjs'
 import { repo, checkedBuild, tools } from './target.mjs'
 import { spawnSync } from 'node:child_process'
 
+test('Windows 发布配置仅允许本地主窗口及明确列出的命令', () => {
+  const config = (path) => JSON.parse(readFileSync(join(repo, 'src-tauri', path), 'utf8'))
+  const { security } = config('tauri.conf.json').app
+  const permission = config('capabilities/workbench.json')
+  assert.deepEqual(security.capabilities, ['workbench'])
+  assert.equal(permission.local, true)
+  assert.equal(permission.remote, undefined)
+  assert.deepEqual(permission.windows, ['main'])
+  assert.deepEqual(permission.platforms, ['windows'])
+  assert.deepEqual([...permission.permissions].sort(), [
+    'allow-get-snapshot', 'allow-save-settings', 'core:window:allow-close',
+    'allow-list-serial-ports', 'allow-inspect-serial-text', 'allow-serial-action',
+    'allow-subscribe-serial', 'allow-ack-serial', 'allow-ble-action', 'allow-subscribe-ble', 'allow-ack-ble',
+  ].sort())
+  assert.match(security.csp, /script-src 'self';/)
+  assert.match(security.csp, /connect-src ipc: http:\/\/ipc\.localhost;/)
+  assert.match(security.csp, /object-src 'none'; frame-src 'none';/)
+  assert.doesNotMatch(security.csp, /unsafe-|https:|\*/)
+  assert.deepEqual(readdirSync(join(repo,'src-tauri','capabilities')), ['workbench.json'])
+  const bundle = config('tauri.windows.conf.json').bundle
+  assert.equal(bundle.active, true)
+  assert.deepEqual(bundle.targets, ['nsis'])
+  assert.equal(bundle.windows.webviewInstallMode.type, 'offlineInstaller')
+  assert.equal(bundle.windows.nsis.installMode, 'currentUser')
+  assert.equal(bundle.windows.allowDowngrades, false)
+})
+
 test('验收技能的功能地图与真实命令一一对应', () => {
   const root = join(repo, '.cursor/skills/verify-smartsole')
   const text = (file) => readFileSync(join(root, file), 'utf8').replaceAll('\r', '')
