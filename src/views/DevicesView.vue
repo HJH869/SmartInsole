@@ -16,7 +16,7 @@ defineProps<{
 </script>
 
 <template>
-  <div class="device-overview" :class="{ compact: transport === 'ble' && ble?.links.length }">
+  <div class="device-overview" :class="{ compact: diagnosing || (transport === 'ble' && ble?.links.length) }">
     <img :src="insole" alt="Smartsole 鞋垫与传感器模块试装示意" />
     <section aria-labelledby="device-title">
       <h2 id="device-title">鞋垫设备</h2>

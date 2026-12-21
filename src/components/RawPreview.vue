@@ -11,7 +11,7 @@ const kinds = {
 const signal = {
   waiting: '已连接，等待数据。请确认鞋垫已供电。',
   noPayload: '已等待 5 秒，仍无可辨认的负载。请检查供电、配对和连接参数，再重连。',
-  unverified: '收到待核验字节，尚未识别协议或足侧。',
+  unverified: '已收到原始字节。各脚有效行和异常请查看双足诊断。',
   interrupted: '数据中断超过 5 秒。请检查电源和连接，必要时断开后重连。',
 }
 const bleSignal = {

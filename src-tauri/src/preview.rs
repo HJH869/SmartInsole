@@ -61,7 +61,7 @@ struct Notices {
     count: u64,
 }
 
-fn is_notice(line: &[u8]) -> bool {
+pub(crate) fn is_notice(line: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(line) else {
         return false;
     };

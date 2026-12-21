@@ -152,6 +152,7 @@ fn main() {
             get_snapshot,
             save_settings,
             serial::list_serial_ports,
+            serial::inspect_serial_text,
             serial::serial_action,
             serial::subscribe_serial,
             serial::ack_serial,

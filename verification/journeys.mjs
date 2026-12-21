@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
-import { readdirSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { get, put, launch, shutdown } from './desktop.mjs'
 
 const control = (page, name) => page.getByRole('button', { name, exact: true })
@@ -353,5 +353,63 @@ export async function bluetooth(run, session) {
   return restart
 }
 
-export const journeys = { startup, navigation, serial, bluetooth, settings }
+// These are the two published manual examples, through the real read-only
+// text inspector. Do not feed fixtures to a port or an application subscription.
+export async function receiver(run, session) {
+  const { page } = session
+  await atWorkspace(session, '实时监测')
+  await click(run, page, '查看设备')
+  await click(run, page, '串口')
+  await click(run, page, '核对串口文本')
+  const inspector = page.getByRole('dialog', { name: '离线文本核对' })
+  const input = inspector.getByRole('textbox', { name: '串口原文' })
+  const output = inspector.getByRole('region', { name: '文本核对结果' })
+  const [left, right] = readFileSync(new URL('./fixtures/rf-bm-2642.txt', import.meta.url), 'utf8').trim().split(/\r?\n/)
+  assert(await control(page, '核对文本').isDisabled())
+  const check = async (text) => {
+    run.log('inspect-offline-text', { source: 'manual / validation cases', lines: text.split('\n').length })
+    await input.fill(text)
+    await output.waitFor({ state: 'hidden' })
+    await click(run, page, '核对文本')
+    await output.waitFor()
+  }
+  await check([right, right, 'RATE=100', left, 'OK RATE=50', 'ERR RATE'].join('\n'))
+  assert.match(await output.innerText(), /调频回复 3 · 异常 0/)
+  for (const [side, count] of [['左脚', 1], ['右脚', 2]]) {
+    const region = output.getByRole('region', { name: side + '诊断' })
+    assert((await region.innerText()).includes(count + ' 行'))
+    assert((await region.innerText()).includes('3.87 V'))
+  }
+  const cells = (name, side) => output.getByRole('table', { name }).getByRole('row', { name: new RegExp(side) }).getByRole('cell').allTextContents()
+  for (const [side, line] of [['左脚',left], ['右脚',right]]) {
+    assert.deepEqual(await cells('六轴原始信号', side), line.split(',').slice(1,7))
+    assert.deepEqual(await cells('FSR 原始电压（V）', side), line.split(',').slice(7,13))
+  }
+  assert.doesNotMatch(await output.innerText(), /Hz|kPa|%|kg/)
+  await capture(run, page, '50-receiver-text')
+  await check([left.replace('3.274212','NaN'),right.replace('3.282271',''),left].join('\n'))
+  assert.match(await output.innerText(), /异常 2/)
+  assert.match(await output.innerText(), /存在空字段/)
+  assert.match(await output.getByRole('region', { name: '右脚诊断' }).innerText(), /无有效行/)
+  assert.deepEqual(await cells('FSR 原始电压（V）', '左脚'), left.split(',').slice(7,13))
+  await capture(run, page, '51-receiver-recovery')
+  const original = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  await page.setViewportSize({ width: 900, height: 560 })
+  assert(await inspector.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await capture(run, page, '52-receiver-compact')
+  await page.setViewportSize(original)
+  await check(left.split(',').slice(1,13).join(','))
+  assert.match(await output.innerText(), /旧版 12 字段行/)
+  await page.keyboard.press('Escape')
+  await inspector.waitFor({ state: 'hidden' })
+  await click(run, page, '核对串口文本')
+  assert.equal(await input.inputValue(), '')
+  assert.equal(await output.count(), 0)
+  await click(run, page, '关闭文本核对')
+  await click(run, page, '实时监测')
+  await atWorkspace(session, '实时监测')
+  assert.deepEqual(files(run), [])
+}
+
+export const journeys = { startup, navigation, serial, receiver, bluetooth, settings }
 export { capture }

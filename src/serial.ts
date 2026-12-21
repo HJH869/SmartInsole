@@ -3,6 +3,24 @@ import { z } from 'zod'
 import { diagnostic, fault, useFeed } from './preview'
 
 const port = z.object({ name: z.string().regex(/^COM[1-9]\d*$/), description: z.string() })
+const counter = z.string().regex(/^\d+$/)
+const axis = z.tuple([z.number(), z.number(), z.number()])
+const foot = z.object({
+  count: counter, lastRxMs: counter.nullable(), interrupted: z.boolean(),
+  frequencyHz: z.number().nonnegative().nullable(),
+  latest: z.object({
+    accelerationG: axis, gyroDps: axis, fsrV: z.array(z.number()).length(6), batteryV: z.number(),
+  }).nullable(),
+})
+const summary = z.object({
+  sides: z.tuple([foot, foot]), invalid: counter, lastError: z.string().nullable(),
+  notices: counter, replies: counter,
+})
+export type SerialSummary = z.infer<typeof summary>
+
+export async function inspectSerialText(text: string) {
+  return summary.parse(await invoke<unknown>('inspect_serial_text', { text, requestId: crypto.randomUUID() }))
+}
 const config = z.object({
   baudRate: z.int().positive().max(0xffffffff),
   dataBits: z.enum(['Eight', 'Seven', 'Six', 'Five']),
@@ -18,6 +36,7 @@ const status = z.object({
   actual: config.nullable(),
   error: fault.nullable(),
   preview: diagnostic.nullable(),
+  readings: summary.nullable(),
 })
 
 export type Port = z.infer<typeof port>

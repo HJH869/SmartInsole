@@ -3,6 +3,7 @@ fn main() {
         "get_snapshot",
         "save_settings",
         "list_serial_ports",
+        "inspect_serial_text",
         "serial_action",
         "subscribe_serial",
         "ack_serial",

@@ -7,6 +7,8 @@ import {
   type Config, type Port, type SerialAction, type SerialStatus,
 } from '../serial'
 import RawPreview from './RawPreview.vue'
+import SerialInspector from './SerialInspector.vue'
+import SerialReadings from './SerialReadings.vue'
 
 const props = defineProps<{ status: SerialStatus | null | undefined }>()
 const ports = ref<Port[]>([])
@@ -89,9 +91,12 @@ onMounted(refresh)
   <section class="serial" aria-labelledby="serial-title">
     <div class="row">
       <h2 id="serial-title">串口接收器</h2>
-      <button class="secondary" :disabled="refreshing" @click="refresh">
-        <RefreshCw aria-hidden="true" />刷新端口
-      </button>
+      <div class="inline">
+        <SerialInspector />
+        <button class="secondary" :disabled="refreshing" @click="refresh">
+          <RefreshCw aria-hidden="true" />刷新端口
+        </button>
+      </div>
     </div>
     <form novalidate @submit.prevent="connect">
       <fieldset :disabled="locked || pending">
@@ -154,11 +159,13 @@ onMounted(refresh)
         </p>
       </template>
     </div>
+    <SerialReadings v-if="status?.phase === 'connected' && status.readings" :summary="status.readings" />
     <RawPreview v-if="status?.phase === 'connected' && status.preview" :key="status.epoch"
       :source="status.port.name" :epoch="status.epoch" :data="status.preview" @visibility="togglePreview" />
     <div v-else-if="!locked" class="preview-empty">
       <h3>原始字节预览</h3>
-      <p class="hint">连接后可查看接收块和主机接收时间。预览不创建试次，也不分配足侧。</p>
+      <p class="hint">RF-BM-2642 · 先连接主机，再给鞋垫上电。连接后约 4 秒开始发送带 L / R 的数据。</p>
+      <p class="hint">可在此检查六路电压、六轴 IMU 和电池电压。诊断不创建试次。</p>
     </div>
   </section>
 </template>

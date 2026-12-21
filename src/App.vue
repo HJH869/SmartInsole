@@ -6,6 +6,7 @@ import { useSerial } from './serial'
 import { active, scanning, useBle, type Transport } from './ble'
 import MonitorView from './views/MonitorView.vue'
 import DevicesView from './views/DevicesView.vue'
+import SerialReadings from './components/SerialReadings.vue'
 import SettingsDialog from './components/SettingsDialog.vue'
 import logoLight from './assets/Smartsole-light.svg'
 import logoDark from './assets/Smartsole-dark.svg'
@@ -150,7 +151,9 @@ onMounted(load)
         <span>蓝牙诊断留样中 · 未创建正式试次</span>
         <button class="link" @click="showBluetooth">返回留样</button>
       </div>
-      <MonitorView v-if="current === 'monitor'" :snapshot="snapshot" :diagnosing="diagnosing" />
+      <SerialReadings v-if="current === 'monitor' && serial?.phase === 'connected' && serial.readings"
+        :summary="serial.readings" />
+      <MonitorView v-else-if="current === 'monitor'" :snapshot="snapshot" :diagnosing="diagnosing" />
       <DevicesView v-else-if="current === 'devices'" :snapshot="snapshot" :serial="serial"
         :transport="transport" :ble="ble" :diagnosing="diagnosing" />
       <section v-else class="empty-state">

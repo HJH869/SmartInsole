@@ -1,4 +1,5 @@
 mod ports;
+mod protocol;
 #[cfg(test)]
 mod tests;
 
@@ -107,6 +108,7 @@ pub struct Status {
     actual: Option<Config>,
     phase: Phase,
     preview: Option<Preview>,
+    readings: Option<protocol::Summary>,
     error: Option<CommandError>,
 }
 
@@ -169,6 +171,7 @@ impl Service {
             actual: None,
             phase: Phase::Opening,
             preview: None,
+            readings: None,
             error: None,
         }));
         Ok(Some(Worker {
@@ -239,6 +242,7 @@ impl Service {
                     Phase::Disconnected
                 };
                 s.preview = None;
+                s.readings = None;
             }
         });
     }
@@ -269,6 +273,7 @@ impl Worker {
         live: impl Fn(&R) -> bool,
     ) -> Result<(), Fault> {
         let mut observer = Observer::new(Instant::now());
+        let mut receiver = protocol::Receiver::default();
         let mut buf = [0; 4096];
         let mut tick = time::interval(Duration::from_millis(160));
         tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
@@ -285,18 +290,41 @@ impl Worker {
                 }
                 _ = check.tick() => if !live(stream) { return Err(Fault::Lost); },
                 _ = tick.tick() => {
-                    let view = observer.snapshot(Instant::now());
-                    service.publish(self.epoch, |s| s.preview = Some(view));
+                    let now = Instant::now();
+                    let view = observer.snapshot(now);
+                    let readings = receiver.snapshot(now);
+                    service.publish(self.epoch, |s| {
+                        s.preview = Some(view);
+                        s.readings = Some(readings);
+                    });
                 }
                 result = stream.read(&mut buf) => match result {
                     Ok(0) => return Err(Fault::Lost),
-                    Ok(length) => observer.receive(&buf[..length], Instant::now(), SystemTime::now()),
+                    Ok(length) => {
+                        let (at, wall) = (Instant::now(), SystemTime::now());
+                        observer.receive(&buf[..length], at, wall);
+                        receiver.receive(&buf[..length], at, wall, |_| {});
+                    },
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(_) => return Err(Fault::Lost),
                 },
             }
         }
     }
+}
+
+#[tauri::command]
+pub fn inspect_serial_text(
+    text: String,
+    request_id: Uuid,
+) -> Result<protocol::Summary, CommandError> {
+    protocol::inspect(&text).ok_or(CommandError {
+        request_id,
+        code: "INVALID_DIAGNOSTIC_TEXT",
+        scope: "serial",
+        message: "请粘贴非空的串口文本，每次最多 64 KiB。",
+        retryable: true,
+    })
 }
 
 #[tauri::command]
