@@ -44,6 +44,39 @@ async function listening(port) {
   })
 }
 
+// Only inspect the process we spawned. Never emit paths, arguments or titles.
+function launchState(meta) {
+  try {
+    const data = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+      $ErrorActionPreference = 'Stop'
+      $app = Get-CimInstance Win32_Process -Filter "ProcessId=$env:SS_CHECK_PID"
+      if (!$app -or $app.ExecutablePath -ne $env:SMARTSOLE_VERIFY_EXE) { throw 'No owned host' }
+      $p = Get-Process -Id $app.ProcessId
+      $child = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$env:SS_CHECK_PID AND Name='msedgewebview2.exe'")
+      $profile = $env:SS_CHECK_PROFILE
+      $argsText = ($child.CommandLine -join ' ')
+      [PSCustomObject]@{
+        sessionZero = $app.SessionId -eq 0
+        interactive = [Environment]::UserInteractive
+        profileCreated = Test-Path -LiteralPath $profile
+        webviewCount = $child.Count
+        profileMatch = $argsText.Contains($profile)
+        debugPortMatch = $argsText.Contains("--remote-debugging-port=$env:SS_CHECK_PORT")
+        responding = $p.Responding
+        hostWindow = $p.MainWindowHandle -ne 0
+        threadStates = @($p.Threads | ForEach-Object { if ($_.ThreadState -eq 'Wait') { $_.WaitReason.ToString() } else { $_.ThreadState.ToString() } } | Sort-Object -Unique)
+      } | ConvertTo-Json -Compress
+    `], {
+      encoding: 'utf8', windowsHide: true, timeout: 10000,
+      env: { ...process.env, SS_CHECK_PID: String(meta.pid), SS_CHECK_PORT: String(meta.port),
+        SS_CHECK_PROFILE: join(meta.data, meta.basic ? 'webview-basic' : 'webview') },
+    })
+    return JSON.parse(data)
+  } catch {
+    return { unconfirmed: true }
+  }
+}
+
 export function newRun(feature) {
   const id = Date.now() + '-' + randomUUID().replaceAll('-', '').slice(0, 12)
   const dir = join(evidenceRoot, id)
@@ -234,7 +267,11 @@ export async function launch(run, { basic = false } = {}) {
   while (!(await listening(port))) {
     if (!child.pid || child.exitCode !== null || child.signalCode !== null)
       throw Error('App exited before ready')
-    if (Date.now() > end) throw Error('Timed out waiting for the owned WebView2')
+    if (Date.now() > end) {
+      const state = launchState(meta)
+      run.log('launch-timeout', state)
+      throw Error('Timed out waiting for the owned WebView2 ' + JSON.stringify(state))
+    }
     await delay(160)
   }
   const { browser, page, report } = await attach(meta)

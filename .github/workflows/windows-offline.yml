@@ -1,13 +1,19 @@
 name: Windows offline installation
 
 # Explicit release check only. No scheduled runs or repository writes.
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      packages_run:
+        description: 'Optional prior main run ID to retest its exact installers'
+        required: false
+        type: string
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.packages_run
     runs-on: windows-2025
     timeout-minutes: 40
     strategy:
@@ -56,18 +62,46 @@ jobs:
           retention-days: 1
   clean-install:
     needs: build
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.packages_run != '')) }}
+    permissions:
+      contents: read
+      actions: read
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Verify prior installer provenance
+        if: inputs.packages_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.packages_run }}
+        shell: pwsh
+        run: |
+          if ($env:RUN_ID -notmatch '^[1-9][0-9]{0,19}$') { throw 'Invalid run ID' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN_ID" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.event -ne 'workflow_dispatch' -or
+              $run.head_branch -ne 'main' -or $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY -or
+              $run.path -ne '.github/workflows/windows-offline.yml' -or $run.head_sha -notmatch '^[0-9a-f]{40}$') {
+            throw 'Only installers from this workflow on main are allowed'
+          }
+          git merge-base --is-ancestor $run.head_sha HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Installer commit is not on main' }
+          $prior = (git show "$($run.head_sha):package.json" | ConvertFrom-Json).version
+          if ($LASTEXITCODE -ne 0 -or $prior -ne (Get-Content package.json -Raw | ConvertFrom-Json).version) {
+            throw 'Installer version differs from requested version'
+          }
+          Write-Output "Retesting installers from $($run.head_sha), version $prior, run $env:RUN_ID"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.packages_run || github.run_id }}
           path: packages
           pattern: offline-*
           merge-multiple: true
