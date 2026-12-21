@@ -12,6 +12,7 @@
     "check": "node check.mjs",
     "gate": "node gate.mjs",
     "windows:bundle": "node windows-bundle.mjs",
+    "sample:check": "node sample-evidence.mjs",
     "desktop": "node verify.mjs"
   },
   "devDependencies": {

@@ -223,6 +223,40 @@ pub fn verify_file(path: &Path, hash: Sha256) -> Result<()> {
     Ok(())
 }
 
+// In developer tests only, check the real Rust writer against the independent
+// Node reader. These files never leave the test's private temporary directory.
+#[cfg(test)]
+pub fn run_fixture(path: &Path, name: &str) -> std::process::Output {
+    use std::process::Command;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("diagnostics");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::copy(path.join(name), dir.join(name)).unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../verification/sample-evidence.mjs");
+    Command::new("node")
+        .arg(script)
+        .arg(name)
+        .env("SMARTSOLE_DATA_DIR", root.path())
+        .output()
+        .expect("Node.js is required for the T04 handoff contract")
+}
+
+#[cfg(test)]
+pub fn check_fixture(path: &Path, name: &str, complete: bool) -> Value {
+    let output = run_fixture(path, name);
+    assert_eq!(
+        output.status.code(),
+        Some(if complete { 0 } else { 2 }),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["hardwareVerified"], false);
+    assert_eq!(result["sha256"].as_str().unwrap().len(), 64);
+    assert!(!result.to_string().contains("hex"));
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

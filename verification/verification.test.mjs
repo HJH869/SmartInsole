@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { journeys } from './journeys.mjs'
 import { cleanRun, doctor } from './desktop.mjs'
 import { repo, checkedBuild, tools } from './target.mjs'
+import { inspectSample } from './sample-evidence.mjs'
 import { spawnSync } from 'node:child_process'
 
 test('Windows 发布配置仅允许本地主窗口及明确列出的命令', () => {
@@ -92,4 +93,21 @@ test('桌面验收不能以外部程序冒充项目目标', () => {
     SMARTSOLE_VERIFY_EXE: process.execPath, SMARTSOLE_VERIFY_ISOLATED: '1',
     SMARTSOLE_VERIFY_VERSION: process.version,
   }), /当前仓库|Windows/)
+})
+
+test('只读留样复核拒绝目录遍历、未完成文件和多文件输入，不回显路径', async () => {
+  const name = 'T04-S-00000000-0000-4000-8000-000000000000.jsonl'
+  for (const invalid of ['../' + name, name + '.partial', join(repo, name), name.replace('.jsonl', '.partial')]) {
+    await assert.rejects(inspectSample(invalid, repo), { message: 'Invalid diagnostic record' })
+  }
+  for (const args of [[], ['../' + name], [name + '.partial'], [name, name], [name]]) {
+    const result = spawnSync(process.execPath, ['sample-evidence.mjs', ...args], {
+      cwd: tools, env: { ...process.env, SMARTSOLE_DATA_DIR: 'relative-private-path' },
+      encoding: 'utf8', windowsHide: true, timeout: 10000,
+    })
+    assert.equal(result.status, 1)
+    assert.equal(result.stdout, '')
+    assert.match(result.stderr, /未能核实留样/)
+    assert.doesNotMatch(result.stderr, /relative-private-path|T04-S-|00000000/)
+  }
 })

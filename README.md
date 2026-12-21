@@ -73,6 +73,16 @@ RF-BM-2642 主机通过蓝牙连接左右鞋垫，再把数据转发到电脑的
 
 `T04-<代号>.jsonl` 供人工检查，`.incomplete.jsonl` 是已回读但不完整的片段，`.partial` 是未确认文件。真实文件、蓝牙地址、姓名与本机路径禁止贴到公开 Issue。在开发会话说明样本位置、物理顺序、版本、可用特征、每脚结果、重连与并发限制。用户本人核对通过后按 [AGENTS.md](AGENTS.md) 留下脱敏确认并关闭人工票。未通过则保留打开。
 
+## 只读复核本地留样
+
+在开发机仓库根目录，用软件回执中的完整文件名替换示例。命令只读指定文件，不枚举目录、不输出原文字节或设备地址、不更新 GitHub。默认读取正常应用的 `diagnostics` 目录。若正常运行时指定过 `SMARTSOLE_DATA_DIR`，复核时应使用同一数据根目录。
+
+```powershell
+npm.cmd --prefix verification run sample:check -- "T04-S-<实际代号>.jsonl"
+```
+
+串口和 BLE 文件均可核对。结果包含脱敏编号、连接代次前缀、方式、块数、字节数、标记数和文件 SHA-256。串口另外核对行尾位置、原始 L/R 标签与分段数，BLE 核对订阅内顺序。命令返回 0 仅表示文件结构一致，2 表示不完整片段，1 表示无法核实。任何结果都需要本人结合实物核对，不能替代硬件测试或用于自动关闭 #4。保留原始文件和首次摘要，后续可按摘要比对是否改变。
+
 ## Windows 构建
 
 开发机准备 [Tauri 2 的 Windows 依赖](https://v2.tauri.app/start/prerequisites/#windows)，包括 MSVC 桌面 C++ 构建工具、Windows SDK、WebView2 和稳定版 Rust（x86_64-pc-windows-msvc）。另需 Node.js 22.12+、npm、Git 与 GitHub CLI。用 PowerShell 从仓库根目录执行，首次下载依赖需要网络或本地缓存。

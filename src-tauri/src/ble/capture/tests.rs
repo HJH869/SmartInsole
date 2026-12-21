@@ -70,6 +70,11 @@ async fn full_sequence_preserves_every_notification_and_marker_in_one_file() {
     assert_eq!(receipt.marks, 13);
     assert_eq!(directory.read_dir().unwrap().count(), 1);
     let lines = read_back(&directory, &receipt);
+    // This writer fixture deliberately supplies non-contiguous stream numbers
+    // (81, 82, 84, 85...). The bytes round-trip but a sequence audit must fail.
+    let audit = crate::diagnostics::run_fixture(&directory, &receipt.file);
+    assert_eq!(audit.status.code(), Some(1));
+    assert!(audit.stdout.is_empty());
     assert_eq!(lines.len(), 41);
     assert_eq!(lines[0]["feature"]["service"], service.to_string());
     assert_eq!(lines[0]["feature"]["characteristic"], ch.to_string());
@@ -144,6 +149,8 @@ async fn empty_duplicate_wrong_and_skipped_steps_cannot_complete_the_protocol() 
     assert!(!receipt.complete && receipt.verified);
     assert!(receipt.file.ends_with(".incomplete.jsonl"));
     let rows = read_back(dir.path(), &receipt);
+    let review = crate::diagnostics::check_fixture(dir.path(), &receipt.file, false);
+    assert_eq!(review["state"], "INCOMPLETE");
     assert_eq!(rows[2]["length"], 0);
     assert_eq!(rows.last().unwrap()["allStepsRecorded"], false);
 }

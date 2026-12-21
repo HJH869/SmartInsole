@@ -91,6 +91,12 @@ async fn six_points_each_side_and_two_feet_share_one_unmodified_stream() {
             }
         );
         let rows = read(&dir, &receipt);
+        let review = crate::diagnostics::check_fixture(dir.path(), &receipt.file, true);
+        assert_eq!(
+            review["framesLR"],
+            json!(receipt.frames.each_ref().map(|v| v.parse::<u64>().unwrap()))
+        );
+        assert_eq!(review["marks"], receipt.marks);
         let h = &rows[0];
         assert_eq!(h["sideVerified"], false);
         assert_eq!(h["firmware"], "未知");
@@ -181,6 +187,8 @@ async fn no_credit_for_a_row_started_before_sampling_or_across_a_marker() {
     assert_eq!(s.mark(s.id, 1, false, t), Err(Fault::BadMarker));
     let r = s.finish(t, false, None).await;
     assert!(!r.complete && r.verified);
+    let review = crate::diagnostics::check_fixture(dir.path(), &r.file, false);
+    assert_eq!(review["state"], "INCOMPLETE");
     let rows = read(&dir, &r);
     assert_eq!(rows[0]["startsMidLine"], true);
     assert_eq!(rows[2]["leadingEnd"], LEFT.len() - 2);
@@ -302,4 +310,60 @@ fn losing_one_foot_does_not_reclassify_a_dual_connection_as_single() {
     assert!(!pending.raw && pending.guided.is_none());
     let silent = Availability::check(&rx, later + SILENCE, false);
     assert!(!silent.raw && silent.guided.is_none());
+}
+
+#[tokio::test]
+async fn independent_reader_rejects_truncation_reordering_and_mislabelled_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let copy = tempfile::tempdir().unwrap();
+    let source = source();
+    let t = stamp(source.origin, 200);
+    let mut rx = Receiver::default();
+    let mut s = Sample::begin(root.path(), source, Mode::Both, "", "", t)
+        .await
+        .unwrap();
+    for step in 0..=4 {
+        if step > 0 {
+            s.mark(s.id, step, false, t).unwrap();
+        }
+        bytes(&mut s, &mut rx, format!("{LEFT}{RIGHT}").as_bytes(), t);
+    }
+    let receipt = s.finish(t, false, None).await;
+    let rows = read(&root, &receipt);
+    assert!(receipt.complete && receipt.verified);
+    for fault in [
+        "truncated",
+        "duplicate",
+        "marker",
+        "label",
+        "block",
+        "byte",
+        "time",
+        "origin",
+        "totals",
+    ] {
+        let mut records = rows.clone();
+        match fault {
+            "truncated" => {
+                records.pop();
+            }
+            "duplicate" => records.insert(3, records[2].clone()),
+            "marker" => records[3]["action"] = "release".into(),
+            "label" => records[2]["rowEnds"][0][1] = "R".into(),
+            "block" => records[4]["streamBlock"] = "6".into(),
+            "byte" => records[2]["hex"] = "BAD".into(),
+            "time" => records[5]["rxNs"] = "0".into(),
+            "origin" => records[0]["connectionEpoch"] = "private detail".into(),
+            "totals" => records.last_mut().unwrap()["framesLR"][0] = "500".into(),
+            _ => unreachable!(),
+        }
+        let body = records.iter().map(|r| format!("{r}\n")).collect::<String>();
+        std::fs::write(copy.path().join(&receipt.file), body).unwrap();
+        let output = crate::diagnostics::run_fixture(copy.path(), &receipt.file);
+        assert_eq!(output.status.code(), Some(1), "{fault}");
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(!error.contains("private detail") && !error.contains(&receipt.file));
+    }
+    assert_eq!(read(&root, &receipt), rows);
 }

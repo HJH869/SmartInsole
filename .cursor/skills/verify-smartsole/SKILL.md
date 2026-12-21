@@ -56,6 +56,7 @@ description: 检查 Smartsole 的测试环境、GitHub 原生前置依赖和人�
 ## Helpers
 
 - `npm.cmd --prefix verification test` 只跑测试用例。完整环境检查用 `npm.cmd --prefix verification run check`。
+- T04 取证后，针对用户指定的单份本地诊断文件执行 `npm.cmd --prefix verification run sample:check -- <文件名>`。从应用数据目录下的 diagnostics 只读核对。0 表示文件结构和计数一致，2 表示不完整片段，1 表示输入或核对出错。均不等于实物通过。未收到实测反馈前不要自行查找用户文件。见[本地复核](../../../README.md#只读复核本地留样)。
 - `npm.cmd --prefix verification run windows:bundle` 检查已构建的 NSIS 包、WebView2 签名和包内程序，输出版本化交接目录，不执行安装。部署验收见 [Windows x64 离线交付](../../../README.md#windows-x64-离线交付)。基础图形使用独立的 `webview-basic` 配置目录。
 - `npm.cmd --prefix verification run gate` 访问当前 GitHub 原生依赖，只读。测试连接方式见 [Playwright 的 WebView2 指南](https://playwright.dev/docs/webview2)。
 - 桌面工具由 `npm.cmd --prefix verification run desktop -- run all` 统一调用，包含进程核验、驱动、用例和清理，不能直接跳过进程核验。新功能落地后维护功能地图及真实可验证断言。可用 `/maintain-verification-skill` 复查地图（若已安装）。

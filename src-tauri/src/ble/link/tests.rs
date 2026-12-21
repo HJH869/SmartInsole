@@ -222,6 +222,50 @@ async fn two_sources_own_their_samples_and_disconnect_independently() {
     assert!(matches!(hub.request_close(), OnClose::Now));
 }
 
+#[tokio::test]
+async fn complete_worker_recording_can_be_reviewed_without_exposing_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    let hub = Hub::new(root.path().join("diagnostics"), Uuid::new_v4());
+    let (subscription, mut worker) = observer(&hub);
+    hub.assign(worker.epoch, Some(Side::Left)).unwrap();
+    worker
+        .receive(subscription, Arrival::now(), Ok(vec![1]))
+        .await
+        .unwrap();
+    worker
+        .diagnostic(&hub, start(subscription, Side::Left), Arrival::now())
+        .await
+        .unwrap();
+    let sample_id = worker.capture.as_ref().unwrap().status().id;
+    for step in 0..=12 {
+        if step > 0 {
+            worker
+                .diagnostic(&hub, Operation::Mark { sample_id, step }, Arrival::now())
+                .await
+                .unwrap();
+        }
+        worker
+            .receive(subscription, Arrival::now(), Ok(vec![step; 4096]))
+            .await
+            .unwrap();
+        worker
+            .receive(subscription, Arrival::now(), Ok(vec![0, 255, 13, 10]))
+            .await
+            .unwrap();
+    }
+    worker
+        .diagnostic(&hub, Operation::Stop { sample_id }, Arrival::now())
+        .await
+        .unwrap();
+    let receipt = hub.feed.latest.borrow().recent[0].clone();
+    assert!(receipt.verified && receipt.complete);
+    let review = crate::diagnostics::check_fixture(&hub.directory, &receipt.file, true);
+    assert_eq!(review["transport"], "BLE");
+    assert_eq!(review["blocks"], 26);
+    assert_eq!(review["bytes"], 13 * 4100);
+    assert_eq!(review["marks"], 13);
+}
+
 #[test]
 fn full_queue_signals_a_gap_even_when_no_slot_remains() {
     let (tx, worker) = Worker::new(Uuid::new_v4());
