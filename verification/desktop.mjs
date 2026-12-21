@@ -20,7 +20,7 @@ import { checkedBuild, executable, repo } from './target.mjs'
 export const evidenceRoot = join(repo, 'artifacts', 'verification')
 export const put = (p, data) => writeFileSync(p, JSON.stringify(data, null, 2) + '\n', 'utf8')
 export const get = (p) => JSON.parse(readFileSync(p, 'utf8'))
-const scratch = (id) => join(realpathSync(tmpdir()), 'smartsole-verify-' + id)
+const scratch = (id) => join(realpathSync(tmpdir()), 'smartsole-verify-' + id + '-独立配置')
 const validId = (id) => assert(/^\d{13}-[a-f0-9]{12}$/.test(id), 'Invalid verification id')
 
 async function privatePort() {
@@ -113,7 +113,7 @@ function inspect(meta) {
         '-Binary',
         executable,
         '-Profile',
-        join(meta.data, 'webview'),
+          join(meta.data, meta.basic ? 'webview-basic' : 'webview'),
       ],
       { encoding: 'utf8', windowsHide: true, timeout: 15000 },
     ),
@@ -186,18 +186,25 @@ export async function doctor(id) {
   }
 }
 
-export async function launch(run) {
+export async function launch(run, { basic = false } = {}) {
   const port = await privatePort()
   const seq = run.sessions.length + 1
   const env = {
     ...process.env,
     SMARTSOLE_DATA_DIR: run.data,
     SMARTSOLE_VERIFY_HIDDEN: '1',
-    WEBVIEW2_USER_DATA_FOLDER: join(run.data, 'webview'),
+    WEBVIEW2_USER_DATA_FOLDER: join(run.data, basic ? 'webview-basic' : 'webview'),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
       '--remote-debugging-address=127.0.0.1 --remote-debugging-port=' + port,
   }
-  const child = spawn(executable, [], {
+  // Keep build tools in the verifier only, not the launched desktop process.
+  const systemRoot = process.env.SystemRoot
+  assert(systemRoot, 'Windows system directory is unavailable')
+  for (const key of Object.keys(env)) {
+    if (/^(path$|node_|npm_|cargo_|rustup_|gh_|github_)/i.test(key)) delete env[key]
+  }
+  env.PATH = [join(systemRoot, 'System32'), systemRoot].join(';')
+  const child = spawn(executable, basic ? ['--basic-graphics'] : [], {
     cwd: run.data,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -211,6 +218,7 @@ export async function launch(run) {
     binary: run.stamp.binary,
     data: run.data,
     phase: 'live',
+    basic,
   }
   const session = { child, meta, seq, stopped: false }
   run.sessions.push(session)
@@ -220,7 +228,7 @@ export async function launch(run) {
   })
   for (const key of ['stdout', 'stderr'])
     child[key].on('data', (bytes) => appendFileSync(join(run.dir, 'app-' + seq + '.log'), bytes))
-  run.log('launch', { pid: meta.pid, port, seq })
+  run.log('launch', { pid: meta.pid, port, seq, basic, appPath: 'windows-system-only' })
   put(join(run.dir, 'session.json'), meta)
   const end = Date.now() + 24000
   while (!(await listening(port))) {
@@ -274,12 +282,15 @@ export async function shutdown(run, session, { viaUI = false } = {}) {
     result = await wait(4500)
   }
   if (browser) await browser.close().catch(() => {})
-  for (let i = 0; i < 45 && (await listening(meta.port)); i++) await delay(100)
+  // WebView2 can drain the software renderer after the host has exited.
+  // Wait for actual port release. Never force another process or skip this check.
+  const portWait = Date.now()
+  while (Date.now() - portWait < 15000 && (await listening(meta.port))) await delay(100)
   const portClosed = !(await listening(meta.port))
   session.stopped = Boolean(result && portClosed)
   meta.phase = session.stopped ? 'closed' : 'exit-unconfirmed'
   put(join(run.dir, 'session.json'), meta)
-  run.log('exit', { pid: meta.pid, viaUI, forced, result, portClosed })
+  run.log('exit', { pid: meta.pid, viaUI, forced, result, portClosed, portWaitMs: Date.now() - portWait })
   assert(result && portClosed, 'App exit or owned WebView2 shutdown was not confirmed')
   if (viaUI) {
     if (error && !/closed|destroyed/i.test(error.message)) throw error

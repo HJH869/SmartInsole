@@ -21,6 +21,7 @@ const snapshot = z.object({
   saving: z.boolean(),
   settings,
   settingsUnreadable: z.boolean(),
+  basicGraphics: z.boolean(),
 })
 export type Snapshot = z.infer<typeof snapshot>
 

@@ -1,6 +1,6 @@
 [package]
 name = "smartsole"
-version = "4.0.0-alpha.4"
+version = "4.0.0-alpha.5"
 description = "Smartsole 4.0 智能鞋垫工作台"
 edition = "2024"
 publish = false

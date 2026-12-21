@@ -16,6 +16,7 @@
 | [receiver](receiver.md) | 离线原文核对、足侧与单位、错误行恢复，不连接硬件 | `npm.cmd --prefix verification run desktop -- run receiver` |
 | [bluetooth](bluetooth.md) | 真实 BLE 扫描、取消、重载与扫描中退出，不自动连接 | `npm.cmd --prefix verification run desktop -- run bluetooth` |
 | [settings](settings.md) | 外观设置、取消、保存及重启回读 | `npm.cmd --prefix verification run desktop -- run settings` |
+| [graphics](graphics.md) | 基础图形、中文路径、独立配置及离线重载 | `npm.cmd --prefix verification run desktop -- run graphics` |
 
 ## 维护和取证
 

@@ -29,6 +29,7 @@ const page = computed(() => workspaces[current.value])
 const snapshot = shallowRef<Snapshot>()
 const preferences = ref<InstanceType<typeof SettingsDialog>>()
 const problem = ref('')
+const basicGraphics = ref(false)
 const { state: serial, problem: serialError } = useSerial()
 const { state: ble, problem: bleError, subscribe: refreshBle } = useBle()
 const transport = ref<Transport>('serial')
@@ -60,8 +61,20 @@ async function load() {
   problem.value = ''
   try {
     snapshot.value = await getSnapshot()
+    basicGraphics.value = snapshot.value.basicGraphics || !canRender3D()
   } catch (error) {
     problem.value = errorMessage(error)
+  }
+}
+
+function canRender3D() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: true })
+    if (!gl) return false
+    gl.getExtension('WEBGL_lose_context')?.loseContext()
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -107,6 +120,9 @@ onMounted(load)
         </button>
       </nav>
       <div class="sidebar-footer">
+        <p v-if="basicGraphics" class="hint graphics" role="status" aria-label="图形模式">
+          基础图形模式 · 三维已停用
+        </p>
         <div role="status" aria-label="设备连接状态">
           <span class="dot" :class="{ connected: snapshot.connectedSides.length, diagnosing }"></span>{{ connection }}
         </div>

@@ -1,0 +1,80 @@
+name: Windows offline installation
+
+# Explicit release check only. No scheduled runs or repository writes.
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [baseline, candidate]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Select previous real desktop for upgrade test
+        if: matrix.version == 'baseline'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: c5528c20e9966fcfd6c60756ec82cc06c99370ba
+          path: previous
+          persist-credentials: false
+      - name: Build Windows x64 NSIS with embedded WebView2
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:GITHUB_WORKSPACE 'packages'
+          New-Item -ItemType Directory -Path $out | Out-Null
+          if ('${{ matrix.version }}' -eq 'baseline') {
+            Copy-Item -LiteralPath src-tauri/tauri.windows.conf.json -Destination previous/src-tauri
+            Set-Location -LiteralPath previous
+          }
+          npm.cmd ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd run tauri -- build --ci --bundles nsis -- --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $setup = Get-Item -LiteralPath "src-tauri/target/release/bundle/nsis/Smartsole_${version}_x64-setup.exe"
+          if ($setup.Length -lt 100MB) { throw 'Standalone runtime missing' }
+          Copy-Item -LiteralPath $setup.FullName -Destination $out
+          (Get-FileHash -LiteralPath $setup.FullName).Hash | Set-Content -LiteralPath "$out/$version.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: offline-${{ matrix.version }}
+          path: packages/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  clean-install:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: packages
+          pattern: offline-*
+          merge-multiple: true
+      - name: Install verifier only
+        run: npm.cmd --prefix verification ci
+      - name: Offline install, restart, upgrade and uninstall
+        shell: pwsh
+        env:
+          SMARTSOLE_DISPOSABLE_VM: ${{ runner.environment }}
+        run: ./verification/windows-install.ps1

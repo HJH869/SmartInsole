@@ -9,7 +9,7 @@ const dialog = (page) => page.getByRole('dialog', { name: '设置' })
 const appearance = (page) => page.locator('html').getAttribute('data-appearance')
 const files = (run) =>
   readdirSync(run.data)
-    .filter((name) => !['webview', '.owner'].includes(name))
+    .filter((name) => !['webview', 'webview-basic', '.owner'].includes(name))
     .sort()
 
 async function capture(run, page, name) {
@@ -432,5 +432,39 @@ export async function receiver(run, session) {
   assert.deepEqual(files(run), [])
 }
 
-export const journeys = { startup, navigation, serial, receiver, bluetooth, settings }
+export async function graphics(run, session) {
+  const before = files(run)
+  await shutdown(run, session, { viaUI: true })
+  const restart = await launch(run, { basic: true })
+  assert.notEqual(restart.meta.instance, session.meta.instance)
+  const { page } = restart
+  await atWorkspace(restart, '实时监测')
+  assert.match(await page.getByRole('status', { name: '图形模式' }).innerText(), /基础图形模式/)
+  const capabilities = await page.evaluate(() => ({
+    webgl: !!document.createElement('canvas').getContext('webgl2'),
+    canvas: !!document.createElement('canvas').getContext('2d'),
+    page: location.origin,
+  }))
+  run.log('graphics-check', capabilities)
+  assert.deepEqual(capabilities, { webgl: false, canvas: true, page: 'http://tauri.localhost' })
+  assert(run.data.includes('独立配置'))
+  await capture(run, page, '60-basic')
+  await click(run, page, '查看设备')
+  await atWorkspace(restart, '设备管理')
+  await page.getByText('串口接收器', { exact: true }).waitFor()
+  await capture(run, page, '61-basic-devices')
+  await click(run, page, '历史记录')
+  await atWorkspace(restart, '历史记录')
+  await click(run, page, '实时监测')
+  await page.context().setOffline(true)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await atWorkspace(restart, '实时监测')
+  await page.getByRole('status', { name: '图形模式' }).waitFor()
+  await page.context().setOffline(false)
+  assert.deepEqual(files(run), before)
+  await capture(run, page, '62-basic-reload')
+  return restart
+}
+
+export const journeys = { startup, navigation, serial, receiver, bluetooth, settings, graphics }
 export { capture }

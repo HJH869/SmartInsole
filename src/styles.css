@@ -131,7 +131,8 @@ nav button[aria-current], nav button[aria-current]:enabled:hover {
 }
 aside .lucide { stroke-width: 1.7; }
 .sidebar-footer { margin-top: auto; padding: 1rem 0; }
-.sidebar-footer [role="status"] {
+.sidebar-footer .graphics { padding: .5rem .6rem; font-size: .8rem; }
+.sidebar-footer div[role="status"] {
   display: flex;
   align-items: center;
   gap: .75rem;

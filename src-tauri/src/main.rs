@@ -16,6 +16,7 @@ use uuid::Uuid;
 struct Workbench {
     instance: Uuid,
     root: PathBuf,
+    basic_graphics: bool,
 }
 
 #[derive(Serialize)]
@@ -30,6 +31,7 @@ struct Snapshot {
     saving: bool,
     settings: Preferences,
     settings_unreadable: bool,
+    basic_graphics: bool,
 }
 
 impl Workbench {
@@ -44,6 +46,7 @@ impl Workbench {
             trial_id: None,
             saving: false,
             settings_unreadable: settings.is_err(),
+            basic_graphics: self.basic_graphics,
             settings: settings.unwrap_or_default(),
         }
     }
@@ -130,12 +133,30 @@ fn main() {
                 hidden,
                 app.path().app_local_data_dir()?,
             )?;
-            let profile = root.join("webview");
+            let basic_graphics = env::args_os().skip(1).any(|arg| arg == "--basic-graphics");
+            let profile = root.join(if basic_graphics {
+                "webview-basic"
+            } else {
+                "webview"
+            });
             fs::create_dir_all(&profile)?;
             let instance = Uuid::new_v4();
             app.manage(Arc::new(ble::Hub::new(root.join("diagnostics"), instance)));
-            app.manage(Workbench { instance, root });
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            app.manage(Workbench {
+                instance,
+                root,
+                basic_graphics,
+            });
+            let window =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+            let window = if basic_graphics {
+                window.additional_browser_args(
+                    "--disable-gpu --disable-webgl --disable-accelerated-2d-canvas",
+                )
+            } else {
+                window
+            };
+            window
                 .title("Smartsole 4.0")
                 .inner_size(1280., 800.)
                 .min_inner_size(900., 560.)
@@ -174,6 +195,7 @@ mod tests {
         let workbench = Workbench {
             instance: Uuid::new_v4(),
             root: directory.path().to_owned(),
+            basic_graphics: false,
         };
         let first = workbench.snapshot();
         let next = workbench.snapshot();

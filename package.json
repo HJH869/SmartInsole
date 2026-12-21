@@ -1,6 +1,6 @@
 {
   "name": "smartsole",
-  "version": "4.0.0-alpha.4",
+  "version": "4.0.0-alpha.5",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,6 +12,7 @@
     "check": "vue-tsc --noEmit",
     "build": "npm run check && vite build",
     "desktop:build": "tauri build --no-bundle --ci",
+    "windows:package": "tauri build --ci --bundles nsis -- --locked",
     "tauri": "tauri"
   },
   "dependencies": {
