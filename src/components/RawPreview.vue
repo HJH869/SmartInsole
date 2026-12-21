@@ -73,7 +73,7 @@ function display(bytes: number[]) {
         </table>
       </div>
       <p class="hint" v-if="bluetooth">预览最近 24 条通知，每条最多显示 256 字节。留样保留完整字节。通知边界不代表采样帧。</p>
-      <p class="hint" v-else>仅展示最近 24 块，每块最多 256 字节。长度为实际字节数，接收块不等于采样帧。</p>
+      <p class="hint" v-else>仅展示最近 24 块，每块最多 256 字节。长度为实际字节数。留样保留完整块，关闭预览不影响留样。</p>
     </template>
   </section>
 </template>

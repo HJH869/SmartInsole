@@ -20,10 +20,11 @@ defineProps<{
     <img :src="insole" alt="Smartsole 鞋垫与传感器模块试装示意" />
     <section aria-labelledby="device-title">
       <h2 id="device-title">鞋垫设备</h2>
-      <SideStatus :snapshot="snapshot" :diagnosing="diagnosing" :links="ble?.links ?? []" detailed />
+      <SideStatus :snapshot="snapshot" :diagnosing="diagnosing" :links="ble?.links ?? []"
+        :serial="transport === 'serial' ? serial : null" detailed />
     </section>
   </div>
-  <SerialPanel v-if="transport === 'serial'" :status="serial" />
+  <SerialPanel v-if="transport === 'serial'" :status="serial" :directory="ble?.directory ?? ''" />
   <BlePanel v-else-if="ble" :overview="ble" />
   <p v-else role="status">正在读取蓝牙状态…</p>
 </template>

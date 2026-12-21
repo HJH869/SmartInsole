@@ -477,5 +477,78 @@ export async function graphics(run, session) {
   return restart
 }
 
-export const journeys = { startup, navigation, serial, receiver, bluetooth, settings, graphics }
+export async function sampling(run, session) {
+  const { page } = session
+  await atWorkspace(session, '实时监测')
+  await click(run, page, '设备管理')
+  await click(run, page, '串口')
+  await click(run, page, '准备留样')
+  const panel = page.getByRole('region', { name: '串口原始留样' })
+  const modes = panel.getByRole('group', { name: '留样方式' })
+  const condition = panel.getByRole('status', { name: '留样条件' })
+  const confirmation = panel.getByRole('checkbox')
+  const hardware = panel.getByRole('textbox', { name: '硬件版本' })
+  const firmware = panel.getByRole('textbox', { name: '固件版本' })
+  assert.equal(await modes.locator('[aria-pressed="true"]').count(), 0)
+  assert(await confirmation.isDisabled())
+  assert(await control(page, '开始串口留样').isDisabled())
+  assert.equal(await control(page, '打开留样目录').count(), 0)
+  await panel.getByText(join(run.data, 'diagnostics'), { exact: true }).waitFor()
+  await capture(run, page, '70-sample-options')
+  for (const [name, hint] of [
+    ['右脚六点', '核对 R 报文'], ['左脚六点', '核对 L 报文'],
+    ['双足同口', '同时收到 L 和 R'], ['排查原文', '文件标为不完整'],
+  ]) {
+    await click(run, page, name)
+    assert.equal(await control(page, name).getAttribute('aria-pressed'), 'true')
+    assert.equal(await modes.locator('[aria-pressed="true"]').count(), 1)
+    assert((await panel.innerText()).includes(hint))
+    assert.match(await condition.innerText(), /先连接主机串口/)
+    assert(await confirmation.isDisabled())
+    assert(await control(page, name === '排查原文' ? '开始保留原文' : '开始串口留样').isDisabled())
+    // The collapsed instructions describe a successful save. Verify the
+    // actual receipt region and live controls separately from this help text.
+    assert.doesNotMatch(await panel.ariaSnapshot(), /已保存并回读|留样中|已保留不完整片段/)
+    assert.equal(await panel.getByRole('region', { name: '本次运行的串口留样', includeHidden: true }).count(), 0)
+    assert.equal(await panel.getByRole('button', { name: /^停止并/ }).count(), 0)
+    assert.deepEqual(files(run), [])
+    if (name === '双足同口') await capture(run, page, '71-sample-both')
+  }
+  await hardware.fill('not/a/version')
+  assert.equal(await hardware.getAttribute('aria-invalid'), 'true')
+  await panel.getByRole('alert').filter({ hasText: '请勿填写地址' }).waitFor()
+  await hardware.fill('RF-BM-2642')
+  await firmware.fill('0000.0000.0000')
+  assert.equal(await firmware.getAttribute('aria-invalid'), 'true')
+  await capture(run, page, '72-sample-metadata')
+  await firmware.fill('v4.0')
+  assert.equal(await panel.getByRole('alert').count(), 0)
+  assert.equal(await firmware.getAttribute('maxlength'), '32')
+  await click(run, page, '右脚六点')
+  await panel.getByText('如何按压和保存', { exact: true }).click()
+  await panel.getByText(/点位顺序不代表 FSR/).waitFor()
+  await capture(run, page, '73-sample-guide')
+  const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  await page.setViewportSize({ width: 900, height: 560 })
+  await control(page, '开始串口留样').scrollIntoViewIfNeeded()
+  await capture(run, page, '74-sample-compact')
+  assert(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  assert(await page.getByRole('main').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await page.setViewportSize(viewport)
+  await click(run, page, '收起留样')
+  await modes.waitFor({ state: 'hidden' })
+  await click(run, page, '蓝牙')
+  await click(run, page, '串口')
+  await click(run, page, '准备留样')
+  assert.equal(await hardware.inputValue(), '')
+  assert.equal(await firmware.inputValue(), '')
+  assert.equal(await modes.locator('[aria-pressed="true"]').count(), 0)
+  assert(await control(page, '开始串口留样').isDisabled())
+  await click(run, page, '实时监测')
+  await atWorkspace(session, '实时监测')
+  assert.deepEqual(files(run), [], 'No device, no diagnostic file or trial')
+  run.log('sample-guards', { opened: false, sampling: false, hardwareVerified: false })
+}
+
+export const journeys = { startup, navigation, serial, receiver, sampling, bluetooth, settings, graphics }
 export { capture }

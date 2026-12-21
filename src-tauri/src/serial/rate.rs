@@ -185,6 +185,15 @@ impl Rate {
         self.view.clone()
     }
 
+    pub fn pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn disarm(&mut self) {
+        self.queried = None;
+        self.view.ticket = None;
+    }
+
     pub fn prepare(&mut self, request: Request, now: Instant) -> Result<String, Fault> {
         self.expire(now);
         let (Request::Query { side, isolated } | Request::Set { side, isolated, .. }) = request;

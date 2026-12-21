@@ -14,6 +14,7 @@
 | [navigation](navigation.md) | 五个工作区、设备管理两个入口、键盘 | `npm.cmd --prefix verification run desktop -- run navigation` |
 | [serial](serial.md) | Windows 实际端口、刷新、参数与恢复预设 | `npm.cmd --prefix verification run desktop -- run serial` |
 | [receiver](receiver.md) | 离线原文核对、足侧与单位、错误行恢复，不连接硬件 | `npm.cmd --prefix verification run desktop -- run receiver` |
+| [sampling](sampling.md) | 串口留样方式、实物标记指引、元数据限制、无源禁用 | `npm.cmd --prefix verification run desktop -- run sampling` |
 | [bluetooth](bluetooth.md) | 真实 BLE 扫描、取消、重载与扫描中退出，不自动连接 | `npm.cmd --prefix verification run desktop -- run bluetooth` |
 | [settings](settings.md) | 外观设置、取消、保存及重启回读 | `npm.cmd --prefix verification run desktop -- run settings` |
 | [graphics](graphics.md) | 基础图形、中文路径、独立配置及离线重载 | `npm.cmd --prefix verification run desktop -- run graphics` |

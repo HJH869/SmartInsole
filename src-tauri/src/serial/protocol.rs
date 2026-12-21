@@ -166,16 +166,16 @@ struct Decoder {
 }
 
 impl Decoder {
-    fn push(&mut self, data: &[u8], now: Instant, mut accept: impl FnMut(Packet)) {
+    fn push(&mut self, data: &[u8], now: Instant, mut accept: impl FnMut(Packet, usize)) {
         if self.last.is_some_and(|t| now.duration_since(t) >= SILENCE)
             && (!self.partial.is_empty() || self.discarding)
         {
             self.partial.clear();
             self.discarding = false;
-            accept(Packet::Bad(Invalid::Stale));
+            accept(Packet::Bad(Invalid::Stale), 0);
         }
         self.last = Some(now);
-        for &byte in data {
+        for (index, &byte) in data.iter().enumerate() {
             if byte == b'\n' {
                 if !self.discarding {
                     let parsed = self
@@ -183,7 +183,7 @@ impl Decoder {
                         .strip_suffix(b"\r")
                         .ok_or(Invalid::Terminator)
                         .and_then(parse);
-                    accept(parsed.unwrap_or_else(Packet::Bad));
+                    accept(parsed.unwrap_or_else(Packet::Bad), index + 1);
                 }
                 self.partial.clear();
                 self.discarding = false;
@@ -191,7 +191,7 @@ impl Decoder {
                 if self.partial.len() >= MAX_LINE {
                     self.partial.clear();
                     self.discarding = true;
-                    accept(Packet::Bad(Invalid::Length));
+                    accept(Packet::Bad(Invalid::Length), index + 1);
                 } else {
                     self.partial.push(byte);
                 }
@@ -285,6 +285,18 @@ pub struct Receiver {
 }
 
 impl Receiver {
+    pub fn has_partial_line(&self) -> bool {
+        !self.decoder.partial.is_empty()
+    }
+
+    pub fn last_input(&self) -> Option<Instant> {
+        self.decoder.last
+    }
+
+    pub fn last_frames(&self) -> [Option<Instant>; 2] {
+        self.sides.each_ref().map(|f| f.received.map(|(at, _)| at))
+    }
+
     pub fn receive(
         &mut self,
         bytes: &[u8],
@@ -292,7 +304,19 @@ impl Receiver {
         wall: SystemTime,
         mut on_line: impl FnMut(Packet),
     ) {
-        self.decoder.push(bytes, now, |packet| {
+        self.receive_indexed(bytes, now, wall, |packet, _| on_line(packet));
+    }
+
+    // For valid rows, end is the exclusive offset of the terminator in this
+    // read. Earlier bytes can belong to any number of previous reads.
+    pub fn receive_indexed(
+        &mut self,
+        bytes: &[u8],
+        now: Instant,
+        wall: SystemTime,
+        mut on_line: impl FnMut(Packet, usize),
+    ) {
+        self.decoder.push(bytes, now, |packet, end| {
             match packet {
                 Packet::Frame(side, value) => self.sides[side.index()].add(value, now, wall),
                 Packet::Notice => self.notices += 1,
@@ -302,7 +326,7 @@ impl Receiver {
                     self.last_error = Some(reason);
                 }
             }
-            on_line(packet);
+            on_line(packet, end);
         });
     }
 

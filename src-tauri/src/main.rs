@@ -107,11 +107,10 @@ fn data_root(isolated: Option<PathBuf>, hidden: bool, default: PathBuf) -> io::R
 
 fn main() {
     tauri::Builder::default()
-        .manage(Arc::new(serial::Service::new()))
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 let hub = window.state::<Arc<ble::Hub>>().inner().clone();
-                match hub.request_close() {
+                match window.state::<Arc<serial::Service>>().request_close(&hub) {
                     ble::OnClose::Now => (),
                     ble::OnClose::Wait => api.prevent_close(),
                     ble::OnClose::Drain => {
@@ -142,6 +141,10 @@ fn main() {
             });
             fs::create_dir_all(&profile)?;
             let instance = Uuid::new_v4();
+            app.manage(Arc::new(serial::Service::new(
+                root.join("diagnostics"),
+                instance,
+            )));
             app.manage(Arc::new(ble::Hub::new(root.join("diagnostics"), instance)));
             app.manage(Workbench {
                 instance,

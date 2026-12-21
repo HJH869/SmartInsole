@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, shallowRef, watch, watchEffect } from 'vue'
 import { Activity, Box, Clock, Footprints, Power, Settings as Gear, SlidersHorizontal } from '@lucide/vue'
 import { closeWindow, errorMessage, getSnapshot, type Settings, type Snapshot } from './native'
-import { useSerial } from './serial'
+import { isSampling, useSerial } from './serial'
 import { active, scanning, useBle, type Transport } from './ble'
 import MonitorView from './views/MonitorView.vue'
 import DevicesView from './views/DevicesView.vue'
@@ -30,22 +30,32 @@ const snapshot = shallowRef<Snapshot>()
 const preferences = ref<InstanceType<typeof SettingsDialog>>()
 const problem = ref('')
 const basicGraphics = ref(false)
-const { state: serial, problem: serialError } = useSerial()
+const { state: serial, problem: serialError, subscribe: refreshSerial } = useSerial()
 const { state: ble, problem: bleError, subscribe: refreshBle } = useBle()
 const transport = ref<Transport>('serial')
 const openLinks = computed(() => ble.value?.links.filter(active) ?? [])
 const sampling = computed(() => openLinks.value.some((s) => s.recording || s.saving))
+const serialSampling = computed(() => isSampling(serial.value))
 const diagnosing = computed(() => serial.value?.phase === 'connected' || openLinks.value.length > 0)
 function showBluetooth() {
   transport.value = 'ble'
   current.value = 'devices'
 }
+function showSerial() {
+  transport.value = 'serial'
+  current.value = 'devices'
+}
+watch(() => serial.value?.sample.closeBlocked, (blocked) => { if (blocked) showSerial() })
+watch(serial, () => {
+  if (serialSampling.value) showSerial()
+}, { once: true })
 watch(() => ble.value?.closeBlocked, (blocked) => { if (blocked) showBluetooth() })
 watch(ble, () => {
-  if (openLinks.value.length || scanning(ble.value)) showBluetooth()
+  if (!serialSampling.value && (openLinks.value.length || scanning(ble.value))) showBluetooth()
 }, { once: true })
 const connection = computed(() => {
   if (serialError.value || bleError.value) return '设备状态未知'
+  if (serialSampling.value) return serial.value?.sample.saving ? '串口文件处理中' : '串口留样中'
   if (sampling.value) return '蓝牙留样中'
   if (openLinks.value.length) return '蓝牙诊断 · ' + openLinks.value.length + ' 路'
   if (serial.value?.phase === 'connected') return '串口已打开'
@@ -136,7 +146,7 @@ onMounted(load)
         </div>
       </div>
     </aside>
-    <main :aria-label="page.title">
+    <main :key="current" :aria-label="page.title">
       <header class="page-heading">
         <div>
           <h1>{{ page.title }}</h1>
@@ -156,14 +166,20 @@ onMounted(load)
         外观偏好无法读取，已暂时跟随系统。可在设置中重新选择并保存。
       </p>
       <p v-if="problem" class="warning" role="alert">{{ problem }}</p>
-      <p v-if="serialError" class="warning" role="alert">{{ serialError }}</p>
+      <div v-if="serialError" class="row warning" role="alert">
+        {{ serialError }}<button class="link" @click="refreshSerial">重新读取串口状态</button>
+      </div>
       <div v-if="bleError" class="row warning" role="alert">
         {{ bleError }}<button class="link" @click="refreshBle">重新读取蓝牙状态</button>
       </div>
-      <div v-if="ble?.closeBlocked" class="warning" role="alert">
+      <div v-if="ble?.closeBlocked || serial?.sample.closeBlocked" class="warning" role="alert">
         正在留样或校验文件，请先停止并保存，待结果出现后再退出。
       </div>
-      <div v-if="sampling && (current !== 'devices' || transport !== 'ble')" class="row return-to-ble">
+      <div v-if="serialSampling && (current !== 'devices' || transport !== 'serial')" class="row return-to-sample">
+        <span>串口诊断留样中 · 未创建正式试次</span>
+        <button class="link" @click="showSerial">返回串口留样</button>
+      </div>
+      <div v-if="sampling && (current !== 'devices' || transport !== 'ble')" class="row return-to-sample">
         <span>蓝牙诊断留样中 · 未创建正式试次</span>
         <button class="link" @click="showBluetooth">返回留样</button>
       </div>

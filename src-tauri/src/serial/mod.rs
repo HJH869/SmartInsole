@@ -1,3 +1,4 @@
+mod capture;
 mod ports;
 mod protocol;
 mod rate;
@@ -6,8 +7,9 @@ mod tests;
 
 use std::{
     io,
+    path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use ports::{Config, Port};
@@ -23,6 +25,7 @@ use uuid::Uuid;
 
 use crate::{
     CommandError,
+    diagnostics::Arrival,
     feed::Feed,
     preview::{Observer, Preview},
 };
@@ -40,11 +43,45 @@ enum Fault {
     Stale,
     RateGuard,
     RateWrite,
+    Recording,
+    NoSource,
+    BadMarker,
+    Metadata,
+    Storage,
+    Verify,
+    Overflow,
+    Pending,
 }
 
 impl Fault {
     fn error(self, request_id: Uuid) -> CommandError {
         let (code, message) = match self {
+            Self::Recording => ("SERIAL_RECORDING", "正在留样或校验文件，请先停止并保存。"),
+            Self::NoSource => (
+                "SERIAL_SOURCE",
+                "无法确认来源。请核对所选足侧、供电和最近有效行，等待调频操作结束。",
+            ),
+            Self::BadMarker => (
+                "SERIAL_MARKER",
+                "标记已变化或这一段缺少有效行。请核对足侧、数据与当前动作。",
+            ),
+            Self::Metadata => (
+                "SERIAL_METADATA",
+                "版本只填简短型号或版本号，最长 32 字。请勿填写地址、路径或个人资料。",
+            ),
+            Self::Storage => (
+                "SERIAL_STORAGE",
+                "留样未能写入，请检查磁盘空间和目录权限。请保留已有文件。",
+            ),
+            Self::Verify => (
+                "SERIAL_VERIFY",
+                "留样回读校验失败，请保留本地文件并检查磁盘。",
+            ),
+            Self::Overflow => (
+                "SERIAL_OVERFLOW",
+                "留样队列已满或读取块不连续，已停止留样。请检查系统负载和磁盘。",
+            ),
+            Self::Pending => ("SERIAL_PENDING", "串口正在处理上一项操作，请稍后核对状态。"),
             Self::RateGuard => (
                 "RATE_GUARD",
                 "无法确认单脚来源或查询已过期。请确认只有目标鞋垫供电，重连主机并重新查询。",
@@ -121,20 +158,41 @@ pub struct Status {
     preview: Option<Preview>,
     readings: Option<protocol::Summary>,
     rate: Option<rate::View>,
+    sample: capture::View,
     error: Option<CommandError>,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
-    Connect { port: Port, config: Config },
-    Disconnect { epoch: Uuid },
-    Preview { epoch: Uuid, visible: bool },
-    Rate { epoch: Uuid, request: rate::Request },
+    Connect {
+        port: Port,
+        config: Config,
+    },
+    Disconnect {
+        epoch: Uuid,
+    },
+    Preview {
+        epoch: Uuid,
+        visible: bool,
+    },
+    Rate {
+        epoch: Uuid,
+        request: rate::Request,
+    },
+    Sample {
+        epoch: Uuid,
+        request: capture::Request,
+    },
+}
+
+enum Request {
+    Rate(rate::Request),
+    Sample(capture::Request),
 }
 
 struct Operation {
-    request: rate::Request,
+    request: Request,
     reply: oneshot::Sender<Result<(), Fault>>,
 }
 
@@ -144,6 +202,7 @@ struct Control {
     stop: Option<oneshot::Sender<()>>,
     visibility: watch::Sender<bool>,
     operations: mpsc::Sender<Operation>,
+    sampling: bool,
 }
 
 struct Worker {
@@ -152,25 +211,41 @@ struct Worker {
     visibility: watch::Receiver<bool>,
     operations: mpsc::Receiver<Operation>,
     rate: rate::Rate,
+    previous_epoch: Option<Uuid>,
+    actual: Config,
+    sample: Option<capture::Sample>,
+}
+
+#[derive(Default)]
+struct Registry {
+    active: Option<Control>,
+    exiting: bool,
 }
 
 pub struct Service {
-    control: Mutex<Option<Control>>,
+    control: Mutex<Registry>,
     feed: Feed<Option<Status>>,
+    directory: PathBuf,
+    host: Uuid,
 }
 
 impl Service {
-    pub fn new() -> Self {
+    pub fn new(directory: PathBuf, host: Uuid) -> Self {
         Self {
             control: Mutex::default(),
             feed: Feed::new(None),
+            directory,
+            host,
         }
     }
 
     fn begin(&self, request_id: Uuid, port: Port, config: Config) -> Result<Option<Worker>, Fault> {
         config.validate()?;
         let mut current = self.control.lock().unwrap();
-        if let Some(active) = current.as_ref() {
+        if current.exiting {
+            return Err(Fault::Stale);
+        }
+        if let Some(active) = current.active.as_ref() {
             if active.request_id == request_id {
                 return Ok(None);
             }
@@ -180,13 +255,21 @@ impl Service {
         let (stop, stopped) = oneshot::channel();
         let (visibility, visible) = watch::channel(true);
         let (operations, receive) = mpsc::channel(1);
-        *current = Some(Control {
+        current.active = Some(Control {
             epoch,
             request_id,
             stop: Some(stop),
             visibility,
             operations,
+            sampling: false,
         });
+        let (previous_epoch, recent) = self
+            .feed
+            .latest
+            .borrow()
+            .as_ref()
+            .map(|s| (Some(s.epoch), s.sample.recent.clone()))
+            .unwrap_or_default();
         self.feed.latest.send_replace(Some(Status {
             epoch,
             port,
@@ -196,6 +279,7 @@ impl Service {
             preview: None,
             readings: None,
             rate: None,
+            sample: capture::View::new(recent),
             error: None,
         }));
         Ok(Some(Worker {
@@ -204,6 +288,9 @@ impl Service {
             visibility: visible,
             operations: receive,
             rate: rate::Rate::new(config),
+            previous_epoch,
+            actual: config,
+            sample: None,
         }))
     }
 
@@ -224,6 +311,7 @@ impl Service {
     fn set_preview(&self, epoch: Uuid, visible: bool) -> Result<(), Fault> {
         let current = self.control.lock().unwrap();
         let active = current
+            .active
             .as_ref()
             .filter(|c| c.epoch == epoch && c.stop.is_some())
             .ok_or(Fault::Stale)?;
@@ -233,28 +321,40 @@ impl Service {
     fn dispatch(
         &self,
         epoch: Uuid,
-        request: rate::Request,
+        request: Request,
     ) -> Result<oneshot::Receiver<Result<(), Fault>>, Fault> {
         let current = self.control.lock().unwrap();
         let active = current
+            .active
             .as_ref()
             .filter(|c| c.epoch == epoch && c.stop.is_some())
             .ok_or(Fault::Stale)?;
         let (reply, response) = oneshot::channel();
+        if active.sampling
+            && matches!(
+                request,
+                Request::Rate(_) | Request::Sample(capture::Request::Start { .. })
+            )
+        {
+            return Err(Fault::Recording);
+        }
         active
             .operations
             .try_send(Operation { request, reply })
-            .map_err(|_| Fault::RateGuard)?;
+            .map_err(|_| Fault::Pending)?;
         Ok(response)
     }
 
     fn disconnect(&self, expected: Option<Uuid>) -> Result<(), Fault> {
         let mut current = self.control.lock().unwrap();
-        let Some(active) = current.as_mut() else {
+        let Some(active) = current.active.as_mut() else {
             return Ok(());
         };
         if expected.is_some_and(|epoch| epoch != active.epoch) {
             return Err(Fault::Stale);
+        }
+        if active.sampling {
+            return Err(Fault::Recording);
         }
         if let Some(stop) = active.stop.take() {
             self.publish(active.epoch, |s| s.phase = Phase::Closing);
@@ -267,13 +367,78 @@ impl Service {
         let _ = self.disconnect(None);
     }
 
+    // Serialize the close decision with Start. No file can be created between
+    // the busy check and accepting the window close.
+    pub fn request_close(&self, hub: &crate::ble::Hub) -> crate::ble::OnClose {
+        use crate::ble::OnClose;
+        let mut current = self.control.lock().unwrap();
+        if let Some(active) = &current.active
+            && active.sampling
+        {
+            self.publish(active.epoch, |s| s.sample.close_blocked = true);
+            return OnClose::Wait;
+        }
+        let decision = hub.request_close();
+        if !matches!(decision, OnClose::Wait) {
+            current.exiting = true;
+            if let Some(active) = current.active.as_mut()
+                && let Some(stop) = active.stop.take()
+            {
+                self.publish(active.epoch, |s| s.phase = Phase::Closing);
+                let _ = stop.send(());
+            }
+        }
+        decision
+    }
+
+    fn reserve(&self, epoch: Uuid, ticket: Uuid) -> Result<(), Fault> {
+        let mut current = self.control.lock().unwrap();
+        let active = current
+            .active
+            .as_mut()
+            .filter(|c| c.epoch == epoch && c.stop.is_some() && !c.sampling)
+            .ok_or(Fault::Stale)?;
+        let accepted = self.feed.latest.send_if_modified(|view| {
+            let Some(s) = view.as_mut().filter(|s| {
+                s.epoch == epoch && s.sample.ticket == ticket && s.phase == Phase::Connected
+            }) else {
+                return false;
+            };
+            s.sample.ticket = Uuid::new_v4();
+            s.sample.available = capture::Availability::default();
+            s.sample.saving = true;
+            true
+        });
+        if !accepted {
+            return Err(Fault::Stale);
+        }
+        active.sampling = true;
+        Ok(())
+    }
+
+    fn release(&self, epoch: Uuid, receipt: Option<capture::Receipt>) {
+        let mut current = self.control.lock().unwrap();
+        if let Some(active) = current.active.as_mut().filter(|c| c.epoch == epoch) {
+            active.sampling = false;
+            self.publish(epoch, |s| {
+                s.sample.close_blocked = false;
+                s.sample.saving = false;
+                s.sample.recording = None;
+                if let Some(result) = receipt {
+                    s.sample.recent.insert(0, result);
+                    s.sample.recent.truncate(16);
+                }
+            });
+        }
+    }
+
     // Called only after the reader and its Windows handle have been dropped.
     fn finish(&self, epoch: Uuid, result: Result<(), Fault>) {
         let mut current = self.control.lock().unwrap();
-        if current.as_ref().is_none_or(|c| c.epoch != epoch) {
+        if current.active.as_ref().is_none_or(|c| c.epoch != epoch) {
             return;
         }
-        let old = current.take().unwrap();
+        let old = current.active.take().unwrap();
         self.feed.latest.send_modify(|snapshot| {
             if let Some(s) = snapshot {
                 s.error = result
@@ -288,8 +453,28 @@ impl Service {
                 s.preview = None;
                 s.readings = None;
                 s.rate = None;
+                s.sample.available = capture::Availability::default();
             }
         });
+    }
+}
+
+struct Input {
+    origin: Instant,
+    observer: Observer,
+    receiver: protocol::Receiver,
+    sequence: u64,
+}
+
+impl Input {
+    fn new() -> Self {
+        let origin = Instant::now();
+        Self {
+            origin,
+            observer: Observer::new(origin),
+            receiver: protocol::Receiver::default(),
+            sequence: 0,
+        }
     }
 }
 
@@ -304,6 +489,7 @@ impl Worker {
             return Ok(());
         }
         self.rate = rate::Rate::new(actual);
+        self.actual = actual;
         service.publish(self.epoch, |s| {
             s.actual = Some(actual);
             s.phase = Phase::Connected;
@@ -318,8 +504,168 @@ impl Worker {
         stream: &mut R,
         live: impl Fn(&R) -> bool,
     ) -> Result<(), Fault> {
-        let mut observer = Observer::new(Instant::now());
-        let mut receiver = protocol::Receiver::default();
+        let mut input = Input::new();
+        let result = self.pump(service, stream, live, &mut input).await;
+        if self.sample.is_some() {
+            let fault = result.err().unwrap_or(Fault::Lost);
+            self.save(service, &input, Some(fault)).await;
+        }
+        result
+    }
+
+    async fn save(&mut self, service: &Service, input: &Input, fault: Option<Fault>) {
+        if let Some(sample) = self.sample.take() {
+            let time = Arrival::now();
+            service.publish(self.epoch, |s| {
+                s.sample.recording = Some(sample.status(time.at));
+                s.sample.saving = true;
+            });
+            let receipt = sample
+                .finish(time, input.receiver.has_partial_line(), fault)
+                .await;
+            service.release(self.epoch, Some(receipt));
+        }
+    }
+
+    async fn operate(
+        &mut self,
+        service: &Service,
+        input: &Input,
+        request: capture::Request,
+    ) -> Result<(), Fault> {
+        let time = Arrival::now();
+        match request {
+            capture::Request::Start {
+                ticket,
+                mode,
+                confirmed,
+                hardware,
+                firmware,
+            } => {
+                if self.sample.is_some() {
+                    return Err(Fault::Recording);
+                }
+                if !confirmed
+                    || !capture::Availability::check(&input.receiver, time.at, self.rate.pending())
+                        .allows(mode)
+                {
+                    return Err(Fault::NoSource);
+                }
+                service.reserve(self.epoch, ticket)?;
+                self.rate.disarm();
+                let source = capture::Source {
+                    host: service.host,
+                    epoch: self.epoch,
+                    previous_epoch: self.previous_epoch,
+                    origin: input.origin,
+                    sequence: input.sequence,
+                    actual: self.actual,
+                    partial: input.receiver.has_partial_line(),
+                };
+                match capture::Sample::begin(
+                    &service.directory,
+                    source,
+                    mode,
+                    &hardware,
+                    &firmware,
+                    time,
+                )
+                .await
+                {
+                    Ok(sample) => {
+                        self.sample = Some(sample);
+                        Ok(())
+                    }
+                    Err(e) => {
+                        service.release(self.epoch, None);
+                        Err(e)
+                    }
+                }
+            }
+            capture::Request::Mark { sample_id, step } => self
+                .sample
+                .as_mut()
+                .ok_or(Fault::Stale)?
+                .mark(sample_id, step, input.receiver.has_partial_line(), time),
+            capture::Request::Stop { sample_id } => {
+                if self
+                    .sample
+                    .as_ref()
+                    .is_none_or(|sample| sample.id != sample_id)
+                {
+                    return Err(Fault::Stale);
+                }
+                self.save(service, input, None).await;
+                Ok(())
+            }
+        }
+    }
+
+    async fn write_rate<R: AsyncWrite + Unpin>(
+        &mut self,
+        stream: &mut R,
+        request: rate::Request,
+    ) -> Result<(), Fault> {
+        if self.sample.is_some() {
+            return Err(Fault::Recording);
+        }
+        let command = self.rate.prepare(request, Instant::now())?;
+        let write = async {
+            stream.write_all(command.as_bytes()).await?;
+            stream.flush().await
+        };
+        match time::timeout(Duration::from_secs(1), write).await {
+            Ok(Ok(())) => Ok(()),
+            _ => Err(Fault::RateWrite),
+        }
+    }
+
+    fn publish(&mut self, service: &Service, input: &mut Input) {
+        let now = Instant::now();
+        let view = input.observer.snapshot(now);
+        let readings = input.receiver.snapshot(now);
+        let rate = self.rate.snapshot(now);
+        let available = capture::Availability::check(
+            &input.receiver,
+            now,
+            self.rate.pending() || self.sample.is_some(),
+        );
+        let recording = self.sample.as_ref().map(|s| s.status(now));
+        service.publish(self.epoch, |s| {
+            s.preview = Some(view);
+            s.readings = Some(readings);
+            s.rate = Some(rate);
+            s.sample.available = available;
+            s.sample.recording = recording;
+            s.sample.saving = false;
+        });
+    }
+
+    fn receive(&mut self, input: &mut Input, bytes: &[u8], time: Arrival) -> Result<(), Fault> {
+        input.sequence += 1;
+        input.observer.receive(bytes, time.at, time.wall);
+        let mut block = capture::Block::default();
+        input
+            .receiver
+            .receive_indexed(bytes, time.at, time.wall, |packet, end| {
+                self.rate.observe(packet, time.at);
+                if let Some(sample) = self.sample.as_mut() {
+                    sample.classify(&mut block, packet, end);
+                }
+            });
+        if let Some(sample) = self.sample.as_mut() {
+            sample.accept(time, input.sequence, bytes, block)?;
+        }
+        Ok(())
+    }
+
+    async fn pump<R: AsyncRead + AsyncWrite + Unpin>(
+        &mut self,
+        service: &Service,
+        stream: &mut R,
+        live: impl Fn(&R) -> bool,
+        input: &mut Input,
+    ) -> Result<(), Fault> {
         let mut buf = [0; 4096];
         let mut tick = time::interval(Duration::from_millis(160));
         tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
@@ -331,50 +677,30 @@ impl Worker {
                 _ = &mut self.stop => return Ok(()),
                 change = self.visibility.changed() => {
                     if change.is_err() { return Ok(()); }
-                    observer.set_visible(*self.visibility.borrow_and_update());
-                    service.publish(self.epoch, |s| s.preview = Some(observer.snapshot(Instant::now())));
+                    input.observer.set_visible(*self.visibility.borrow_and_update());
+                    self.publish(service, input);
                 }
                 _ = check.tick() => if !live(stream) { return Err(Fault::Lost); },
                 _ = tick.tick() => {
-                    let now = Instant::now();
-                    let view = observer.snapshot(now);
-                    let readings = receiver.snapshot(now);
-                    let rate = self.rate.snapshot(now);
-                    service.publish(self.epoch, |s| {
-                        s.preview = Some(view);
-                        s.readings = Some(readings);
-                        s.rate = Some(rate);
-                    });
+                    if self.sample.as_ref().is_some_and(capture::Sample::failed) {return Err(Fault::Storage);}
+                    self.publish(service, input);
+                }
+                Some(op) = self.operations.recv() => {
+                    let result = match op.request {
+                        Request::Rate(request) => self.write_rate(stream, request).await,
+                        Request::Sample(request) => self.operate(service, input, request).await,
+                    };
+                    self.publish(service, input);
+                    let _ = op.reply.send(result);
+                    if result == Err(Fault::RateWrite) || (self.sample.is_some() &&
+                        matches!(result, Err(Fault::Overflow | Fault::Storage))) { return result; }
                 }
                 result = stream.read(&mut buf) => match result {
                     Ok(0) => return Err(Fault::Lost),
-                    Ok(length) => {
-                        let (at, wall) = (Instant::now(), SystemTime::now());
-                        observer.receive(&buf[..length], at, wall);
-                        receiver.receive(&buf[..length], at, wall, |packet| self.rate.observe(packet, at));
-                    },
+                    Ok(length) => self.receive(input, &buf[..length], Arrival::now())?,
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(_) => return Err(Fault::Lost),
                 },
-                Some(op) = self.operations.recv() => {
-                    let result = match self.rate.prepare(op.request, Instant::now()) {
-                        Ok(command) => {
-                            let write = async {
-                                stream.write_all(command.as_bytes()).await?;
-                                stream.flush().await
-                            };
-                            match time::timeout(Duration::from_secs(1), write).await {
-                                Ok(Ok(())) => Ok(()),
-                                _ => Err(Fault::RateWrite),
-                            }
-                        }
-                        Err(fault) => Err(fault),
-                    };
-                    let rate = self.rate.snapshot(Instant::now());
-                    service.publish(self.epoch, |s| s.rate = Some(rate));
-                    let _ = op.reply.send(result);
-                    if result == Err(Fault::RateWrite) { return result; }
-                }
             }
         }
     }
@@ -409,9 +735,9 @@ pub async fn serial_action(
     action: Action,
 ) -> Result<(), CommandError> {
     let service = Arc::clone(service.inner());
-    let result =
-        match action {
-            Action::Connect { port, config } => service
+    let result = match action {
+        Action::Connect { port, config } => {
+            service
                 .begin(request_id, port.clone(), config)
                 .map(|worker| {
                     if let Some(worker) = worker {
@@ -421,14 +747,21 @@ pub async fn serial_action(
                             service.finish(epoch, result);
                         });
                     }
-                }),
-            Action::Disconnect { epoch } => service.disconnect(Some(epoch)),
-            Action::Preview { epoch, visible } => service.set_preview(epoch, visible),
-            Action::Rate { epoch, request } => match service.dispatch(epoch, request) {
+                })
+        }
+        Action::Disconnect { epoch } => service.disconnect(Some(epoch)),
+        Action::Preview { epoch, visible } => service.set_preview(epoch, visible),
+        Action::Rate { epoch, request } => match service.dispatch(epoch, Request::Rate(request)) {
+            Ok(reply) => reply.await.unwrap_or(Err(Fault::Stale)),
+            Err(fault) => Err(fault),
+        },
+        Action::Sample { epoch, request } => {
+            match service.dispatch(epoch, Request::Sample(request)) {
                 Ok(reply) => reply.await.unwrap_or(Err(Fault::Stale)),
                 Err(fault) => Err(fault),
-            },
-        };
+            }
+        }
+    };
     result.map_err(|fault| fault.error(request_id))
 }
 

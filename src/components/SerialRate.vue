@@ -70,7 +70,9 @@ function write() {
     </div>
     <p v-if="!valid" class="warning" role="alert">采样率须为 1–100 Hz 的整数。</p>
     <p role="status" aria-label="调频状态" class="hint">
-      {{ locked ? '留样期间不允许查询或调频。' : rate ? hints[rate.state] : '连接主机后，先确认单脚有效数据。' }}
+      {{ locked ? '留样期间不允许查询或调频。'
+        : rate?.state === 'confirmed' && !rate.ticket ? '写入许可已失效。如需更改，请重新查询。'
+        : rate ? hints[rate.state] : '连接主机后，先确认单脚有效数据。' }}
       <template v-if="rate?.requestedHz">上次请求写入 {{ rate.requestedHz }} Hz。</template>
     </p>
     <div class="row controls">

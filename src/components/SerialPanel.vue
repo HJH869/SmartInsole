@@ -3,15 +3,17 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { RefreshCw } from '@lucide/vue'
 import { errorMessage } from '../native'
 import {
-  bits, configText, flow, listPorts, parity, preset, serialAction, stop,
+  bits, configText, flow, isSampling, listPorts, parity, preset, serialAction, stop,
   type Config, type Port, type SerialAction, type SerialStatus,
 } from '../serial'
 import RawPreview from './RawPreview.vue'
 import SerialInspector from './SerialInspector.vue'
 import SerialReadings from './SerialReadings.vue'
 import SerialRate from './SerialRate.vue'
+import SerialSample from './SerialSample.vue'
 
-const props = defineProps<{ status: SerialStatus | null | undefined }>()
+const props = defineProps<{ status: SerialStatus | null | undefined; directory: string }>()
+const sampling = computed(() => isSampling(props.status))
 const ports = ref<Port[]>([])
 const name = ref('')
 const choice = computed(() => ports.value.find((p) => p.name === name.value))
@@ -137,7 +139,7 @@ onMounted(refresh)
             恢复 4.0 预设
           </button>
           <button v-if="locked && status" type="button" class="secondary"
-            :disabled="pending || status.phase === 'closing'"
+            :disabled="pending || sampling || status.phase === 'closing'"
             @click="perform({ type: 'disconnect', epoch: status.epoch })">
             {{ status.phase === 'opening' ? '取消连接' : '断开串口' }}
           </button>
@@ -152,7 +154,7 @@ onMounted(refresh)
       </p>
     </form>
     <div v-if="status && (locked || status.port.name === name)" class="connection">
-      <p role="status">{{ status.port.name }} · {{ phases[status.phase] }}</p>
+      <p role="status">{{ status.port.name }} · {{ phases[status.phase] }} · 连接代次 {{ status.epoch.slice(0, 8) }}</p>
       <template v-if="status.phase === 'connected' && status.actual">
         <p class="hint">驱动读回 {{ configText(status.actual) }}</p>
         <p v-if="configText(status.actual) !== configText(status.requested)" class="warning">
@@ -160,8 +162,9 @@ onMounted(refresh)
         </p>
       </template>
     </div>
+    <SerialRate :status="status" :pending="pending" :locked="sampling" @send="perform" />
+    <SerialSample :status="status" :pending="pending" :directory="directory" @send="perform" />
     <SerialReadings v-if="status?.phase === 'connected' && status.readings" :summary="status.readings" />
-    <SerialRate :status="status" :pending="pending" @send="perform" />
     <RawPreview v-if="status?.phase === 'connected' && status.preview" :key="status.epoch"
       :source="status.port.name" :epoch="status.epoch" :data="status.preview" @visibility="togglePreview" />
     <div v-else-if="!locked" class="preview-empty">

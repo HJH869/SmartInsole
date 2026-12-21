@@ -24,6 +24,25 @@ const rate = z.object({
   requestedHz: z.int().min(1).max(100).nullable(),
   ticket: z.uuid().nullable(),
 })
+const sampleMode = z.enum(['left', 'right', 'both', 'raw'])
+export type SampleMode = z.infer<typeof sampleMode>
+const totals = {
+  id: z.uuid(), mode: sampleMode, blocks: counter, bytes: counter,
+  frames: z.tuple([counter, counter]),
+}
+const sample = z.object({
+  ticket: z.uuid(),
+  available: z.object({ guided: sampleMode.nullable(), raw: z.boolean() }),
+  recording: z.object({
+    ...totals, step: z.int().min(0).max(12), totalSteps: z.union([z.literal(0), z.literal(4), z.literal(12)]),
+    segmentFrames: z.tuple([counter, counter]), segmentReady: z.boolean(), problem: z.string().nullable(),
+  }).nullable(),
+  saving: z.boolean(), closeBlocked: z.boolean(),
+  recent: z.array(z.object({
+    ...totals, epoch: z.uuid(), file: z.string(), marks: z.int().min(1).max(13),
+    complete: z.boolean(), verified: z.boolean(), detail: z.string(),
+  })).max(16),
+})
 export type SerialSummary = z.infer<typeof summary>
 
 export async function inspectSerialText(text: string) {
@@ -46,11 +65,13 @@ const status = z.object({
   preview: diagnostic.nullable(),
   readings: summary.nullable(),
   rate: rate.nullable(),
+  sample,
 })
 
 export type Port = z.infer<typeof port>
 export type Config = z.infer<typeof config>
 export type SerialStatus = z.infer<typeof status>
+export const isSampling = (s?: SerialStatus | null) => !!(s?.sample.saving || s?.sample.recording)
 export const preset: Config = {
   baudRate: 512000, dataBits: 'Eight', parity: 'None', stopBits: 'One', flowControl: 'None',
 }
@@ -73,6 +94,11 @@ export type SerialAction =
   | { type: 'connect'; port: Port; config: Config }
   | { type: 'disconnect'; epoch: string }
   | { type: 'preview'; epoch: string; visible: boolean }
+  | { type: 'sample'; epoch: string; request:
+      | { type: 'start'; mode: SampleMode; ticket: string; confirmed: boolean; hardware: string; firmware: string }
+      | { type: 'mark'; sampleId: string; step: number }
+      | { type: 'stop'; sampleId: string }
+    }
   | { type: 'rate'; epoch: string; request:
       | { type: 'query'; side: 'L' | 'R'; isolated: boolean }
       | { type: 'set'; side: 'L' | 'R'; isolated: boolean; hz: number; ticket: string }
