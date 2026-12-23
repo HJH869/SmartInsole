@@ -5,11 +5,24 @@ pub const EXAMPLES: &str = include_str!("../../../../verification/fixtures/rf-bm
 const LEGACY: &str = "-0.025879,-0.981445,0.218994,-1.708984,-0.213623,-0.015259,3.297582,3.297582,3.295971,3.296777,3.296777,3.298388";
 
 #[test]
+fn serial_labels_follow_the_physical_foot_even_when_the_right_foot_arrives_first() {
+    let right = "L,1,2,3,4,5,6,3,3,3,3,3,0.21,4.50";
+    let left = "R,-1,-2,-3,-4,-5,-6,3,3,3,3,3,0.25,4.48";
+    let [l, r] = inspect(&format!("{right}\n{left}\n{right}")).unwrap().sides;
+    assert_eq!((l.count.as_str(), r.count.as_str()), ("1", "2"));
+    let (l, r) = (l.latest.unwrap(), r.latest.unwrap());
+    assert_eq!((l.fsr_v[5], r.fsr_v[5]), (0.25, 0.21));
+    assert_eq!((l.acceleration_g[0], r.acceleration_g[0]), (-1., 1.));
+    assert_eq!((l.gyro_dps[2], r.gyro_dps[2]), (-6., 6.));
+    assert_eq!((l.battery_v, r.battery_v), (4.48, 4.50));
+}
+
+#[test]
 fn both_documented_rows_survive_every_byte_split() {
     let now = Instant::now();
     let rows = EXAMPLES.lines().collect::<Vec<_>>();
     assert_eq!(rows.len(), 2);
-    for (index, row) in rows.iter().enumerate() {
+    for (index, row) in rows.iter().rev().enumerate() {
         let expected = parse(row.as_bytes()).unwrap();
         let data = format!("{row}\r\n");
         assert_eq!(data.len(), 120);
@@ -34,16 +47,16 @@ fn both_documented_rows_survive_every_byte_split() {
     let readings = inspect(EXAMPLES).unwrap().sides;
     let left = readings[0].latest.unwrap();
     let right = readings[1].latest.unwrap();
-    assert_eq!(left.acceleration_g, [-0.071045, -0.014648, 1.012451]);
-    assert_eq!(right.acceleration_g, [-0.134766, 0.019043, -0.980713]);
-    assert_eq!(left.gyro_dps, [-0.579834, 0.610352, -0.183105]);
-    assert_eq!(right.gyro_dps, [-0.381470, 0.701904, -1.373291]);
+    assert_eq!(right.acceleration_g, [-0.071045, -0.014648, 1.012451]);
+    assert_eq!(left.acceleration_g, [-0.134766, 0.019043, -0.980713]);
+    assert_eq!(right.gyro_dps, [-0.579834, 0.610352, -0.183105]);
+    assert_eq!(left.gyro_dps, [-0.381470, 0.701904, -1.373291]);
     assert_eq!(
-        left.fsr_v,
+        right.fsr_v,
         [3.274212, 3.279048, 3.275018, 3.275018, 3.277436, 3.279854]
     );
     assert_eq!(
-        right.fsr_v,
+        left.fsr_v,
         [3.288718, 3.295165, 3.282271, 3.295971, 3.270183, 3.294359]
     );
     assert_eq!((left.battery_v, right.battery_v), (3.87, 3.87));
@@ -57,7 +70,7 @@ fn both_documented_rows_survive_every_byte_split() {
 #[test]
 fn bad_fields_are_not_filtered_or_shifted() {
     let sample = "R,0,1,-2,3,4,-5,6,7,8,9,10,11,3.93";
-    let Packet::Frame(Side::R, data) = parse(sample.as_bytes()).unwrap() else {
+    let Packet::Frame(WireLabel::R, data) = parse(sample.as_bytes()).unwrap() else {
         panic!()
     };
     assert_eq!(data.acceleration_g, [0., 1., -2.]);
@@ -87,7 +100,7 @@ fn bad_fields_are_not_filtered_or_shifted() {
 fn multiplexing_uses_labels_not_position_or_connection_messages() {
     let mut rx = Receiver::default();
     let mut lines = EXAMPLES.lines();
-    let (left, right) = (lines.next().unwrap(), lines.next().unwrap());
+    let (right, left) = (lines.next().unwrap(), lines.next().unwrap());
     let message = format!(
         "{} CONNECTED 0\r\n{right}\r\n{right}\r\nRATE=100\r\n{left}\r\nOK RATE=50\r\nERR RATE\r\n{right}\r\n",
         ["00"; 6].join(":")
@@ -126,7 +139,7 @@ fn reject_bad_terminators_and_discard_giant_lines_then_recover() {
     }
     let view = rx.snapshot(now);
     assert_eq!(view.invalid, "2");
-    assert_eq!(view.sides[0].count, "1");
+    assert_eq!(view.sides[1].count, "1");
     assert_eq!(rx.last_error, Some(Invalid::Terminator));
     rx.receive(b"L,", now, UNIX_EPOCH, |_| {});
     rx.receive(
@@ -136,7 +149,7 @@ fn reject_bad_terminators_and_discard_giant_lines_then_recover() {
         |_| {},
     );
     assert_eq!(rx.last_error, Some(Invalid::Stale));
-    assert_eq!(rx.snapshot(now + SILENCE).sides[0].count, "2");
+    assert_eq!(rx.snapshot(now + SILENCE).sides[1].count, "2");
 }
 
 #[test]

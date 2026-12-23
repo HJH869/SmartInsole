@@ -58,10 +58,11 @@ function serialRows(item, data, state, incomplete) {
     const at = item.rowEnds[row]
     if (incomplete && at?.[0] !== offset) continue
     check(bytes.length >= 4 && bytes[1] === 44 && bytes.at(-2) === 13)
-    const side = String.fromCharCode(bytes[0])
-    check(side === 'L' || side === 'R')
-    same(at, [offset, side])
-    const index = side === 'L' ? 0 : 1
+    const label = String.fromCharCode(bytes[0])
+    check(label === 'L' || label === 'R')
+    same(at, [offset, label])
+    // rowEnds always preserves the wire label. Only v2 counts by physical foot.
+    const index = state.wireToFoot[label] === 'L' ? 0 : 1
     state.frames[index]++
     if (state.split) {
       across = true
@@ -95,7 +96,7 @@ export async function inspectSample(name, root) {
     const hash = createHash('sha256')
     const stream = file.createReadStream({ autoClose: false })
     let index = 0, blocks = 0, bytes = 0
-    let epoch, mode, sequence, end
+    let epoch, mode, sequence, end, schema
     let clock = 0n
     const state = { step: -1, frames: [0, 0], segments: [], tail: Buffer.alloc(0), leading: false, split: false }
     for await (const item of records(stream, hash)) {
@@ -106,15 +107,24 @@ export async function inspectSample(name, root) {
         check(item.type === 'header' && item.sampleId === parts[2] && item.sideVerified === false)
         check(id(item.hostSession) && id(item.connectionEpoch))
         epoch = item.connectionEpoch.slice(0, 8)
-        same(item.schema, serial ? 'smartsole.serial.diagnostic.v1' : 'smartsole.ble.diagnostic.v1')
         same(item.transport, serial ? 'serial' : 'BLE')
         mode = serial ? item.mode : item.tentativeSide
         check(['left', 'right'].includes(mode) || (serial && (mode === 'both' || (mode === 'raw' && incomplete))))
         if (serial) {
+          schema = item.schema
+          if (schema === 'smartsole.serial.diagnostic.v1') {
+            same(item.wireToFoot, undefined)
+            state.wireToFoot = { L: 'L', R: 'R' }
+          } else {
+            same(schema, 'smartsole.serial.diagnostic.v2')
+            same(item.wireToFoot, { L: 'R', R: 'L' })
+            state.wireToFoot = item.wireToFoot
+          }
           check(count(item.precedingBlock) && typeof item.startsMidLine === 'boolean')
           sequence = BigInt(item.precedingBlock)
           state.leading = item.startsMidLine
         } else {
+          same(item.schema, 'smartsole.ble.diagnostic.v1')
           check(id(item.sourceId) && id(item.subscriptionId))
           check(id(item.feature?.service) && id(item.feature?.characteristic))
         }
@@ -163,7 +173,7 @@ export async function inspectSample(name, root) {
     return {
       scope: 'local-file-only', state: incomplete ? 'INCOMPLETE' : 'STRUCTURE_CHECKED',
       sample: parts[2].slice(0, 8), epoch, mode, transport: serial ? 'serial' : 'BLE',
-      blocks, bytes, marks: end.marks, ...(serial && { framesLR: state.frames }),
+      blocks, bytes, marks: end.marks, ...(serial && { schema, framesLR: state.frames }),
       sha256: hash.digest('hex'), hardwareVerified: false,
     }
   } finally {

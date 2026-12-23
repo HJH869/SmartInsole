@@ -20,7 +20,7 @@ const measured = computed(() => target.value
   ? props.status?.readings?.sides[target.value === 'L' ? 0 : 1].frequencyHz : null)
 const hints = {
   waiting: '等待单只鞋垫连续发送带足侧的有效行。',
-  available: '确认实物与报文足侧一致后，先查询设备。',
+  available: '左脚对应 R 报文，右脚对应 L 报文。请先核对调频目标与实物，再查询设备。',
   querying: '已发送查询，正在等待设备回复…',
   confirmed: '设备已回复。查询后 30 秒内可写入一次，超时请重新查询。',
   setting: '等待写入回执，不要切换鞋垫或断电。',
@@ -61,7 +61,7 @@ function write() {
     <summary>逐脚采样率</summary>
     <p class="hint">主机只向最后连接的鞋垫转发命令。调频前请给另一只断电，并重新连接主机串口。设置会掉电保存。</p>
     <div class="values">
-      <div>报文足侧<strong>{{ label }}</strong></div>
+      <div>调频目标<strong>{{ label }}</strong></div>
       <div>设备确认值<strong>{{ rate?.confirmedHz === null || !rate ? '—' : rate.confirmedHz + ' Hz' }}</strong></div>
       <div>实际接收频率<strong>{{ measured == null ? '—' : measured.toFixed(1) + ' Hz' }}</strong></div>
       <label>期望采样率 (Hz)

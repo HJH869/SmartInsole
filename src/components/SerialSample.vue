@@ -15,8 +15,8 @@ const modes = {
   left: '左脚六点', right: '右脚六点', both: '双足同口', raw: '排查原文',
 } as const
 const instructions = {
-  left: '只给左脚供电，核对 L 报文。保持空载开始，依次按下、松开六个实物点。',
-  right: '只给右脚供电，核对 R 报文。保持空载开始，依次按下、松开六个实物点。',
+  left: '只给左脚供电，核对 R 报文。保持空载开始，依次按下、松开六个实物点。',
+  right: '只给右脚供电，核对 L 报文。保持空载开始，依次按下、松开六个实物点。',
   both: '同一串口应同时收到 L 和 R。空载开始，先按下并松开左脚第 1 点，再对右脚第 1 点重复。',
   raw: '有原始字节但无法核对报文时使用。只保存排查片段，文件标为不完整。',
 }
@@ -52,7 +52,7 @@ const guidance = computed(() => {
   if (sample.value?.available.guided === 'both' || props.status.rate?.state === 'conflict') {
     return '本次连接已出现两侧。请给另一只鞋垫断电，重新连接串口。'
   }
-  if (sample.value?.available.guided) return '报文足侧与选择不符。请核对实物及供电。'
+  if (sample.value?.available.guided) return '报文对应的实物足侧与选择不符。请核对实物及供电。'
   return '请等待对应足侧的有效行，检查主机与鞋垫的连接。'
 })
 const next = computed(() => (record.value?.step ?? 0) + 1)
@@ -143,9 +143,9 @@ watch(() => recent.value[0]?.id, (id) => { if (id) void reveal() })
           </span>
         </div>
         <p class="hint counts">
-          <span class="left">L {{ record.frames[0] }} 行</span>
-          <span class="right">R {{ record.frames[1] }} 行</span>
-          <span v-if="record.mode !== 'raw'">当前段 L {{ record.segmentFrames[0] }} · R {{ record.segmentFrames[1] }}</span>
+          <span class="left">左脚 {{ record.frames[0] }} 行</span>
+          <span class="right">右脚 {{ record.frames[1] }} 行</span>
+          <span v-if="record.mode !== 'raw'">当前段 左脚 {{ record.segmentFrames[0] }} · 右脚 {{ record.segmentFrames[1] }}</span>
         </p>
         <p v-if="record.problem" role="alert" class="warning">{{ record.problem }}</p>
         <p v-else role="status" aria-label="当前留样动作">
@@ -181,7 +181,7 @@ watch(() => recent.value[0]?.id, (id) => { if (id) void reveal() })
         <p role="status" aria-label="留样条件" class="hint">{{ guidance }}</p>
         <div class="row buttons">
           <label class="inline"><input v-model="confirmed" :disabled="!eligible || !valid || pending" type="checkbox" />
-            {{ chosen === 'raw' ? '我已辨认主机，仅保留故障原文' : '我已核对实物、供电和报文足侧，鞋垫空载' }}
+            {{ chosen === 'raw' ? '我已辨认主机，仅保留故障原文' : '我已核对实物足侧、供电和报文标识，鞋垫空载' }}
           </label>
           <button class="primary" :disabled="!ready" @click="start">
             <CircleDot aria-hidden="true" />{{ chosen === 'raw' ? '开始保留原文' : '开始串口留样' }}
@@ -192,7 +192,7 @@ watch(() => recent.value[0]?.id, (id) => { if (id) void reveal() })
       <details>
         <summary>如何按压和保存</summary>
         <ol>
-          <li>先单脚供电，核对 L 或 R，保持空载并开始。换脚前断开串口，重新连接。</li>
+          <li>先单脚供电，左脚核对 R 报文，右脚核对 L 报文，保持空载并开始。换脚前断开串口，重新连接。</li>
           <li>记下六个实物点的固定顺序。先空载约 5 秒，再依次按下、松开，每个状态保持约 3 秒，动作发生时点击对应标记。点位顺序不代表 FSR 通道号。</li>
           <li>最后松开约 5 秒后停止并保存。双足同口时，两脚同时发送，先按下、松开左脚第 1 点，再对右脚重复。</li>
           <li>核对「已保存并回读」和文件代号。原文可能包含设备标识，请保留在本机。完整文件仍需人工检查。</li>
@@ -205,7 +205,7 @@ watch(() => recent.value[0]?.id, (id) => { if (id) void reveal() })
           <strong :class="{ warning: !item.complete }">
             {{ modes[item.mode] }} · {{ item.verified ? item.complete ? '已保存并回读' : '已保留不完整片段' : '文件未确认' }}
           </strong>
-          <span class="hint">代次 {{ item.epoch.slice(0, 8) }} · L {{ item.frames[0] }} · R {{ item.frames[1] }} · {{ item.marks }} 个标记</span>
+          <span class="hint">代次 {{ item.epoch.slice(0, 8) }} · 左脚 {{ item.frames[0] }} · 右脚 {{ item.frames[1] }} · {{ item.marks }} 个标记</span>
         </div>
         <code>{{ item.file }}</code>
         <p class="hint">{{ item.detail }}　{{ item.blocks }} 块 · {{ item.bytes }} 字节</p>

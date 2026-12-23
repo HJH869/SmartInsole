@@ -54,7 +54,7 @@ async fn reader_and_commands_share_one_stream_and_reject_old_epoch() {
             .unwrap(),
         Err(Fault::RateGuard)
     );
-    let line = "R,0,0,1,1,2,3,1,2,3,4,5,6,3.80\r\n";
+    let line = "L,0,0,1,1,2,3,1,2,3,4,5,6,3.80\r\n";
     wire.write_all(line.repeat(2).as_bytes()).await.unwrap();
     observe(&service, |p| p.total_blocks == "1").await;
     service
@@ -75,6 +75,7 @@ async fn reader_and_commands_share_one_stream_and_reject_old_epoch() {
     observe(&service, |p| p.total_blocks == "3").await;
     let status = serde_json::to_value(service.feed.latest.borrow().clone()).unwrap();
     assert_eq!(status["rate"]["confirmedHz"], 50);
+    assert_eq!(status["rate"]["target"], "R");
     assert_eq!(status["readings"]["sides"][1]["count"], "2");
     let ticket = serde_json::from_value(status["rate"]["ticket"].clone()).unwrap();
     service
@@ -314,7 +315,7 @@ async fn reader_records_despite_hidden_preview_and_rejects_stale_actions() {
         result
     });
     let ticket = status(&service).sample.ticket;
-    let left = "L,0,0,1,1,2,3,1,2,3,4,5,6,3.82\r\n";
+    let left = "R,0,0,1,1,2,3,1,2,3,4,5,6,3.82\r\n";
     let query = rate::Request::Query {
         side: protocol::Side::L,
         isolated: true,
@@ -415,6 +416,7 @@ async fn reader_records_despite_hidden_preview_and_rejects_stale_actions() {
     let text = std::fs::read_to_string(service.directory.join(&receipt.file)).unwrap();
     let block: serde_json::Value = serde_json::from_str(text.lines().nth(2).unwrap()).unwrap();
     assert_eq!(block["streamBlock"], "3");
+    assert_eq!(block["rowEnds"][0][1], "R");
     assert_eq!(block["hex"], crate::diagnostics::hex(body.as_bytes()));
     assert_eq!(command(&service, epoch, stop()).await, Err(Fault::Stale));
     assert_eq!(

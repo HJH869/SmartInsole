@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { journeys } from './journeys.mjs'
 import { cleanRun, doctor } from './desktop.mjs'
@@ -110,4 +111,43 @@ test('只读留样复核拒绝目录遍历、未完成文件和多文件输入�
     assert.match(result.stderr, /未能核实留样/)
     assert.doesNotMatch(result.stderr, /relative-private-path|T04-S-|00000000/)
   }
+})
+
+test('相同的原始 L 报文在串口 v1 按标签计数，在 v2 按实物右脚计数', async (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'smartsole-serial-')))
+  t.after(() => rmSync(root, { recursive: true }))
+  mkdirSync(join(root, 'diagnostics'))
+  const sampleId = '00000000-0000-4000-8000-000000000000'
+  const name = 'T04-S-' + sampleId + '.incomplete.jsonl'
+  const line = readFileSync(join(tools, 'fixtures/rf-bm-2642.txt'), 'utf8').split(/\r?\n/)[0]
+  const data = Buffer.from(line + '\r\n')
+  const header = {
+    type: 'header', schema: 'smartsole.serial.diagnostic.v1', transport: 'serial', mode: 'raw',
+    sampleId, hostSession: sampleId, connectionEpoch: sampleId, sideVerified: false,
+    precedingBlock: '0', startsMidLine: false,
+  }
+  const block = {
+    type: 'block', step: 0, streamBlock: '1', length: data.length, hex: data.toString('hex').toUpperCase(),
+    rowEnds: [[data.length, 'L']], firstRowAcrossMarker: false,
+  }
+  const end = { type: 'end', complete: false, marks: 1, blocks: '1', bytes: String(data.length), framesLR: ['1', '0'] }
+  const read = () => {
+    const rows = [header, { type: 'marker', step: 0, action: 'rawStart' }, block, end]
+    writeFileSync(join(root, 'diagnostics', name), rows.map((row, i) =>
+      JSON.stringify({ ...row, recordNo: String(i + 1), rxNs: String(i), unixMs: String(i) }) + '\n').join(''))
+    return inspectSample(name, root)
+  }
+  const old = await read()
+  assert.equal(old.schema, header.schema)
+  assert.deepEqual(old.framesLR, [1, 0])
+  header.schema = 'smartsole.serial.diagnostic.v2'
+  await assert.rejects(read(), /Invalid diagnostic record/)
+  header.wireToFoot = { L: 'R', R: 'L' }
+  await assert.rejects(read(), /Invalid diagnostic record/)
+  end.framesLR = ['0', '1']
+  const current = await read()
+  assert.equal(current.schema, header.schema)
+  assert.deepEqual(current.framesLR, [0, 1])
+  block.rowEnds[0][1] = 'R'
+  await assert.rejects(read(), /Invalid diagnostic record/)
 })

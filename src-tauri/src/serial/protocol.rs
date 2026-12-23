@@ -11,6 +11,22 @@ mod tests;
 const MAX_LINE: usize = 512;
 pub const MAX_TEXT: usize = 65536;
 
+// This RF-BM-2642 pair reports the opposite foot. Preserve the tag for raw evidence.
+#[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
+pub enum WireLabel {
+    L,
+    R,
+}
+
+impl WireLabel {
+    pub fn foot(self) -> Side {
+        match self {
+            Self::L => Side::R,
+            Self::R => Side::L,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
 pub enum Side {
     L,
@@ -45,7 +61,7 @@ pub enum Reply {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Packet {
-    Frame(Side, Measurements),
+    Frame(WireLabel, Measurements),
     Control(Reply),
     Notice,
     Bad(Invalid),
@@ -131,9 +147,9 @@ fn parse(line: &[u8]) -> Result<Packet, Invalid> {
     if count != 13 {
         return Err(Invalid::Fields);
     }
-    let side = match tag {
-        "L" => Side::L,
-        "R" => Side::R,
+    let label = match tag {
+        "L" => WireLabel::L,
+        "R" => WireLabel::R,
         _ => return Err(Invalid::Side),
     };
     let mut values = [0.0; 13];
@@ -148,7 +164,7 @@ fn parse(line: &[u8]) -> Result<Packet, Invalid> {
     }
     let [ax, ay, az, gx, gy, gz, f0, f1, f2, f3, f4, f5, battery_v] = values;
     Ok(Packet::Frame(
-        side,
+        label,
         Measurements {
             acceleration_g: [ax, ay, az],
             gyro_dps: [gx, gy, gz],
@@ -318,7 +334,9 @@ impl Receiver {
     ) {
         self.decoder.push(bytes, now, |packet, end| {
             match packet {
-                Packet::Frame(side, value) => self.sides[side.index()].add(value, now, wall),
+                Packet::Frame(label, value) => {
+                    self.sides[label.foot().index()].add(value, now, wall)
+                }
                 Packet::Notice => self.notices += 1,
                 Packet::Control(_) => self.replies += 1,
                 Packet::Bad(reason) => {
