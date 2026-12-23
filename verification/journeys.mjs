@@ -364,7 +364,8 @@ export async function receiver(run, session) {
   const inspector = page.getByRole('dialog', { name: '离线文本核对' })
   const input = inspector.getByRole('textbox', { name: '串口原文' })
   const output = inspector.getByRole('region', { name: '文本核对结果' })
-  const [left, right] = readFileSync(new URL('./fixtures/rf-bm-2642.txt', import.meta.url), 'utf8').trim().split(/\r?\n/)
+  const [wireL, wireR] = readFileSync(new URL('./fixtures/rf-bm-2642.txt', import.meta.url), 'utf8').trim().split(/\r?\n/)
+  assert(wireL.startsWith('L,') && wireR.startsWith('R,'))
   assert(await control(page, '核对文本').isDisabled())
   const check = async (text) => {
     run.log('inspect-offline-text', { source: 'manual / validation cases', lines: text.split('\n').length })
@@ -373,32 +374,34 @@ export async function receiver(run, session) {
     await click(run, page, '核对文本')
     await output.waitFor()
   }
-  await check([right, right, 'RATE=100', left, 'OK RATE=50', 'ERR RATE'].join('\n'))
+  await check([wireR, wireR, 'RATE=100', wireL, 'OK RATE=50', 'ERR RATE'].join('\n'))
   assert.match(await output.innerText(), /调频回复 3 · 异常 0/)
-  for (const [side, count] of [['左脚', 1], ['右脚', 2]]) {
+  assert.match(await output.innerText(), /左脚对应 R 报文，右脚对应 L 报文/)
+  for (const [side, count] of [['左脚', 2], ['右脚', 1]]) {
     const region = output.getByRole('region', { name: side + '诊断' })
     assert((await region.innerText()).includes(count + ' 行'))
     assert((await region.innerText()).includes('3.87 V'))
   }
   const cells = (name, side) => output.getByRole('table', { name }).getByRole('row', { name: new RegExp(side) }).getByRole('cell').allTextContents()
-  for (const [side, line] of [['左脚',left], ['右脚',right]]) {
+  for (const [side, line] of [['左脚',wireR], ['右脚',wireL]]) {
     assert.deepEqual(await cells('六轴原始信号', side), line.split(',').slice(1,7))
     assert.deepEqual(await cells('FSR 原始电压（V）', side), line.split(',').slice(7,13))
   }
   assert.doesNotMatch(await output.innerText(), /Hz|kPa|%|kg/)
   await capture(run, page, '50-receiver-text')
-  await check([left.replace('3.274212','NaN'),right.replace('3.282271',''),left].join('\n'))
+  await check([wireL.replace('3.274212','NaN'),wireR.replace('3.282271',''),wireL].join('\n'))
   assert.match(await output.innerText(), /异常 2/)
   assert.match(await output.innerText(), /存在空字段/)
-  assert.match(await output.getByRole('region', { name: '右脚诊断' }).innerText(), /无有效行/)
-  assert.deepEqual(await cells('FSR 原始电压（V）', '左脚'), left.split(',').slice(7,13))
+  assert.match(await output.getByRole('region', { name: '左脚诊断' }).innerText(), /无有效行/)
+  assert.match(await output.getByRole('region', { name: '右脚诊断' }).innerText(), /3\.87 V/)
+  assert.deepEqual(await cells('FSR 原始电压（V）', '右脚'), wireL.split(',').slice(7,13))
   await capture(run, page, '51-receiver-recovery')
   const original = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
   await page.setViewportSize({ width: 900, height: 560 })
   assert(await inspector.evaluate((el) => el.scrollWidth <= el.clientWidth))
   await capture(run, page, '52-receiver-compact')
   await page.setViewportSize(original)
-  await check(left.split(',').slice(1,13).join(','))
+  await check(wireL.split(',').slice(1,13).join(','))
   assert.match(await output.innerText(), /旧版 12 字段行/)
   // Untrusted pasted text stays in the editor. It cannot create DOM content,
   // attach to a device or grant a one-shot rate command.
@@ -419,6 +422,7 @@ export async function receiver(run, session) {
   await click(run, page, '关闭文本核对')
   const toggle = page.getByText('逐脚采样率', { exact: true })
   await toggle.click()
+  assert(await page.getByText(/^调频目标\s*未确认$/).isVisible())
   const rateInput = page.getByRole('spinbutton', { name: '期望采样率 (Hz)' })
   const guard = page.getByRole('checkbox', { name: /只有目标鞋垫供电/ })
   const rateStatus = page.getByRole('status', { name: '调频状态' })
@@ -496,7 +500,7 @@ export async function sampling(run, session) {
   await panel.getByText(join(run.data, 'diagnostics'), { exact: true }).waitFor()
   await capture(run, page, '70-sample-options')
   for (const [name, hint] of [
-    ['右脚六点', '核对 R 报文'], ['左脚六点', '核对 L 报文'],
+    ['右脚六点', '只给右脚供电，核对 L 报文'], ['左脚六点', '只给左脚供电，核对 R 报文'],
     ['双足同口', '同时收到 L 和 R'], ['排查原文', '文件标为不完整'],
   ]) {
     await click(run, page, name)

@@ -20,6 +20,7 @@ function format(value: number | undefined, digits = 6) {
       <h3>{{ offline ? '离线文本结果' : '双足原始量诊断' }}</h3>
       <span class="hint">连接提示 {{ summary.notices }} · 调频回复 {{ summary.replies }} · 异常 {{ summary.invalid }}</span>
     </div>
+    <p class="hint">当前串口映射中，左脚对应 R 报文，右脚对应 L 报文。</p>
     <p v-if="summary.lastError" class="warning" role="status">最近异常 · {{ summary.lastError }}</p>
     <p v-if="!offline && summary.sides.every((s) => !s.lastRxMs)" class="hint">
       等待 L / R 数据。鞋垫连接主机后约 4 秒开始输出，请检查供电和串口参数。
@@ -27,7 +28,7 @@ function format(value: number | undefined, digits = 6) {
     <div class="stats">
       <section v-for="(item, index) in summary.sides" :key="index" :aria-label="sides[index]!.label + '诊断'">
         <div class="row">
-          <strong :class="sides[index]!.id">{{ sides[index]!.short }}　{{ sides[index]!.label }}</strong>
+          <strong :class="sides[index]!.id">{{ sides[index]!.label }}</strong>
           <span v-if="item.interrupted" class="warning">已中断</span>
           <span v-else-if="!item.latest" class="muted">{{ offline ? '无有效行' : '等待数据' }}</span>
           <span v-else>{{ item.count }} {{ offline ? '行' : '帧' }}</span>
@@ -69,7 +70,7 @@ function format(value: number | undefined, digits = 6) {
       </table>
     </div>
     <p class="hint">
-      仅显示各侧最近有效行。L / R 为报文标识，实际足侧与点位待核验。
+      仅显示各侧最近有效行。请逐脚按压核对实际足侧与点位。
       {{ offline ? '文本无接收时钟。' : '两侧独立计数，未做时间配对。' }}
     </p>
   </section>

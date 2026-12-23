@@ -135,7 +135,8 @@ impl Rate {
             return;
         }
         match packet {
-            Packet::Frame(side, _) => {
+            Packet::Frame(label, _) => {
+                let side = label.foot();
                 if self.view.target.is_some_and(|s| s != side) {
                     self.invalidate(State::Conflict);
                     self.view.target = None;
@@ -230,7 +231,7 @@ impl Rate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::serial::protocol::Receiver;
+    use crate::serial::protocol::{Receiver, WireLabel};
     use std::time::UNIX_EPOCH;
     const ASK: Request = Request::Query {
         side: Side::L,
@@ -244,14 +245,15 @@ mod tests {
             ticket,
         }
     }
-    fn valid(rate: &mut Rate, side: Side, now: Instant) {
-        let line = format!("{side:?},0,1,2,3,4,5,6,7,8,9,10,11,3.81\r\n");
+    fn valid(rate: &mut Rate, label: WireLabel, now: Instant) {
+        let line = format!("{label:?},0,1,2,3,4,5,6,7,8,9,10,11,3.81\r\n");
         Receiver::default().receive(line.as_bytes(), now, UNIX_EPOCH, |p| rate.observe(p, now));
     }
     fn single(now: Instant) -> Rate {
         let mut rate = Rate::new(crate::serial::tests::config());
-        valid(&mut rate, Side::L, now);
-        valid(&mut rate, Side::L, now);
+        valid(&mut rate, WireLabel::R, now);
+        valid(&mut rate, WireLabel::R, now);
+        assert_eq!(rate.view.target, Some(Side::L));
         rate
     }
     fn queried(now: Instant) -> (Rate, Uuid) {
@@ -268,9 +270,9 @@ mod tests {
         let mut config = crate::serial::tests::config();
         let mut rx = Rate::new(config);
         assert_eq!(rx.prepare(ASK, now), Err(Fault::RateGuard));
-        valid(&mut rx, Side::L, now);
+        valid(&mut rx, WireLabel::R, now);
         assert!(rx.prepare(ASK, now).is_err());
-        valid(&mut rx, Side::L, now);
+        valid(&mut rx, WireLabel::R, now);
         assert!(
             rx.prepare(
                 Request::Query {
@@ -295,7 +297,7 @@ mod tests {
         config.baud_rate = 9600;
         let mut wrong = Rate::new(config);
         for _ in 0..3 {
-            valid(&mut wrong, Side::L, now);
+            valid(&mut wrong, WireLabel::R, now);
         }
         assert!(wrong.prepare(ASK, now).is_err());
     }
@@ -325,8 +327,8 @@ mod tests {
     fn no_late_or_ambiguous_reply_can_confirm_a_change() {
         let t = Instant::now();
         let (mut rate, ticket) = queried(t);
-        valid(&mut rate, Side::R, t);
-        valid(&mut rate, Side::L, t);
+        valid(&mut rate, WireLabel::L, t);
+        valid(&mut rate, WireLabel::R, t);
         assert_eq!(rate.view.state, State::Conflict);
         assert!(rate.prepare(command(ticket, 50), t).is_err());
         let (mut rate, ticket) = queried(t);
@@ -341,7 +343,7 @@ mod tests {
         assert!(rate.view.ticket.is_none());
         let (mut rate, ticket) = queried(t);
         for i in 1..=31 {
-            valid(&mut rate, Side::L, t + Duration::from_secs(i));
+            valid(&mut rate, WireLabel::R, t + Duration::from_secs(i));
         }
         assert!(rate.prepare(command(ticket, 50), t + ARM_LIMIT).is_err());
         let (mut rate, ticket) = queried(t);

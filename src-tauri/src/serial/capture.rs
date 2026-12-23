@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::{
     Config, Fault,
-    protocol::{Packet, Receiver, Side},
+    protocol::{Packet, Receiver, Side, WireLabel},
 };
 use crate::{
     diagnostics::{Arrival, Failure, Journal, hex, version},
@@ -199,7 +199,7 @@ pub struct Source {
 #[derive(Default)]
 pub struct Block {
     // Exclusive byte offset in this block and declared label, in wire order.
-    rows: Vec<(usize, Side)>,
+    rows: Vec<(usize, WireLabel)>,
     invalid: u32,
     notices: u32,
     replies: u32,
@@ -243,8 +243,9 @@ impl Sample {
         let id = Uuid::new_v4();
         let mut file = Journal::create(root, &format!("T04-S-{id}"), source.origin).await?;
         file.append(time, json!({
-            "type":"header", "schema":"smartsole.serial.diagnostic.v1", "appVersion":env!("CARGO_PKG_VERSION"),
+            "type":"header", "schema":"smartsole.serial.diagnostic.v2", "appVersion":env!("CARGO_PKG_VERSION"),
             "transport":"serial", "receiver":"RF-BM-2642", "sampleId":id,
+            "wireToFoot":{"L":WireLabel::L.foot(), "R":WireLabel::R.foot()},
             "hostSession":source.host, "connectionEpoch":source.epoch, "previousConnectionEpoch":source.previous_epoch,
             "actualConfig":source.actual, "mode":mode, "sideVerified":false,
             "hardware":hardware, "firmware":firmware, "precedingBlock":source.sequence.to_string(),
@@ -283,8 +284,8 @@ impl Sample {
             // The prefix precedes the file, so the row cannot count as
             // evidence. A conflicting label must still disqualify the sample.
             match packet {
-                Packet::Frame(side, _)
-                    if self.mode != Mode::Raw && !self.mode.expected()[side.index()] =>
+                Packet::Frame(label, _)
+                    if self.mode != Mode::Raw && !self.mode.expected()[label.foot().index()] =>
                 {
                     self.conflict = true;
                 }
@@ -296,8 +297,8 @@ impl Sample {
         }
         let split = std::mem::take(&mut self.split);
         match packet {
-            Packet::Frame(side, _) => {
-                block.rows.push((end, side));
+            Packet::Frame(label, _) => {
+                block.rows.push((end, label));
                 block.across_marker |= split;
             }
             Packet::Bad(_) => block.invalid += 1,
@@ -328,8 +329,8 @@ impl Sample {
         self.invalid += u64::from(block.invalid);
         self.notices += u64::from(block.notices);
         self.replies += u64::from(block.replies);
-        for (n, (_, side)) in block.rows.iter().enumerate() {
-            let i = side.index();
+        for (n, (_, label)) in block.rows.iter().enumerate() {
+            let i = label.foot().index();
             if self.mode != Mode::Raw && !self.mode.expected()[i] {
                 self.conflict = true;
             }

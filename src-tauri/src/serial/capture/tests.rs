@@ -2,8 +2,8 @@ use super::*;
 use std::time::{Duration, UNIX_EPOCH};
 use tempfile::TempDir;
 
-const LEFT: &str = "L,0,1,2,3,4,5,6,7,8,9,10,11,3.80\r\n";
-const RIGHT: &str = "R,-1,0,1,2,3,4,5,6,7,8,9,10,3.87\r\n";
+const LEFT: &str = "R,0,1,2,3,4,5,6,7,8,9,10,11,3.80\r\n";
+const RIGHT: &str = "L,-1,0,1,2,3,4,5,6,7,8,9,10,3.87\r\n";
 
 fn source() -> Source {
     Source {
@@ -98,6 +98,8 @@ async fn six_points_each_side_and_two_feet_share_one_unmodified_stream() {
         );
         assert_eq!(review["marks"], receipt.marks);
         let h = &rows[0];
+        assert_eq!(h["schema"], "smartsole.serial.diagnostic.v2");
+        assert_eq!(h["wireToFoot"], json!({"L":"R", "R":"L"}));
         assert_eq!(h["sideVerified"], false);
         assert_eq!(h["firmware"], "未知");
         assert_eq!(h["connectionEpoch"], epoch.to_string());
@@ -144,7 +146,7 @@ async fn six_points_each_side_and_two_feet_share_one_unmodified_stream() {
             );
             for row in block["rowEnds"].as_array().unwrap() {
                 let end = start + row[0].as_u64().unwrap() as usize;
-                let line = if row[1] == "R" { RIGHT } else { LEFT };
+                let line = if row[1] == "L" { RIGHT } else { LEFT };
                 assert_eq!(&raw[end - line.len()..end], line.as_bytes());
             }
         }
@@ -163,7 +165,7 @@ async fn no_credit_for_a_row_started_before_sampling_or_across_a_marker() {
     let mut source = source();
     let t = stamp(source.origin, 1);
     let mut rx = Receiver::default();
-    rx.receive(b"L,", t.at, t.wall, |_| {});
+    rx.receive(b"R,", t.at, t.wall, |_| {});
     source.partial = rx.has_partial_line();
     let mut s = Sample::begin(dir.path(), source, Mode::Left, "", "", t)
         .await
@@ -171,7 +173,7 @@ async fn no_credit_for_a_row_started_before_sampling_or_across_a_marker() {
     bytes(&mut s, &mut rx, &LEFT.as_bytes()[2..], t);
     assert_eq!(s.frames, [0, 0]);
     assert_eq!(s.mark(s.id, 1, false, t), Err(Fault::BadMarker));
-    bytes(&mut s, &mut rx, format!("{LEFT}L,").as_bytes(), t);
+    bytes(&mut s, &mut rx, format!("{LEFT}R,").as_bytes(), t);
     assert!(s.current_ready());
     for (id, step) in [(Uuid::new_v4(), 1), (s.id, 0), (s.id, 2), (s.id, 255)] {
         assert_eq!(s.mark(id, step, true, t), Err(Fault::BadMarker));
@@ -278,7 +280,7 @@ async fn an_opposite_prefix_already_in_flight_never_credits_the_selected_side() 
     let mut source = source();
     let t = stamp(source.origin, 50);
     let mut rx = Receiver::default();
-    rx.receive(format!("{LEFT}R,").as_bytes(), t.at, t.wall, |_| {});
+    rx.receive(format!("{LEFT}L,").as_bytes(), t.at, t.wall, |_| {});
     source.partial = rx.has_partial_line();
     assert!(Availability::check(&rx, t.at, false).allows(Mode::Left));
     let mut s = Sample::begin(root.path(), source, Mode::Left, "", "", t)
@@ -336,6 +338,7 @@ async fn independent_reader_rejects_truncation_reordering_and_mislabelled_rows()
         "duplicate",
         "marker",
         "label",
+        "mapping",
         "block",
         "byte",
         "time",
@@ -349,7 +352,8 @@ async fn independent_reader_rejects_truncation_reordering_and_mislabelled_rows()
             }
             "duplicate" => records.insert(3, records[2].clone()),
             "marker" => records[3]["action"] = "release".into(),
-            "label" => records[2]["rowEnds"][0][1] = "R".into(),
+            "label" => records[2]["rowEnds"][0][1] = "L".into(),
+            "mapping" => records[0]["wireToFoot"] = json!({"L":"L", "R":"R"}),
             "block" => records[4]["streamBlock"] = "6".into(),
             "byte" => records[2]["hex"] = "BAD".into(),
             "time" => records[5]["rxNs"] = "0".into(),
